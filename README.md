@@ -39,6 +39,15 @@ Python 3.9+ is enough.
 
 ### Run
 
+On Windows the simplest way is to start the launcher (it uses an absolute path,
+so it works regardless of the current directory):
+
+```bat
+happ-decrypt.cmd
+```
+
+Or run the script directly:
+
 ```bash
 # interactive menu (asks for a language on first run)
 python happ_decrypt.py
@@ -64,6 +73,11 @@ python happ_decrypt.py --self-test
 
 ### Menu
 
+The menu is a full-screen console UI: it clears the screen, centres a bordered
+window, and supports **arrow keys + Enter**, direct number keys (`1`–`8`) and
+`Q` to quit. It never appends itself below previous output, so nothing has to be
+scrolled.
+
 | # | Action |
 |---|--------|
 | 1 | Decrypt a link |
@@ -77,6 +91,20 @@ python happ_decrypt.py --self-test
 
 The chosen language is remembered in `~/.happ_decrypt.json`; `--lang en|ru|zh`
 overrides it for one run.
+
+If Chinese characters appear as boxes, the script tries to switch the classic
+console to Microsoft YaHei / SimSun automatically. If the font is not installed,
+change the console font manually (right-click the window title → Properties →
+Font).
+
+#### Launch troubleshooting
+
+If `py happ_decrypt.py` prints `can't open file ... No such file or directory`,
+use `happ-decrypt.cmd` or pass the absolute path:
+
+```bat
+python "%CD%\happ_decrypt.py"
+```
 
 ### Two layers of "encrypted subscription"
 
@@ -122,6 +150,7 @@ payload
 
 ```
 happ_decrypt.py      the whole tool (logic, keys, test vectors)
+happ-decrypt.cmd     optional Windows launcher (absolute path, no PATH issues)
 requirements.txt     cryptography
 README.md
 LICENSE
@@ -179,6 +208,9 @@ python -m pip install -r requirements.txt
 
 ### Запуск
 
+В Windows проще всего запустить `happ-decrypt.cmd` — он подставляет абсолютный
+путь и не зависит от текущего каталога.
+
 ```bash
 # интерактивное меню (при первом запуске спросит язык)
 python happ_decrypt.py
@@ -203,6 +235,9 @@ python happ_decrypt.py --self-test
 ```
 
 ### Меню
+
+Меню полноэкранное: очищает консоль, рисует рамку по центру, управляется
+**стрелками + Enter**, цифрами `1`–`8` и `Q` для выхода.
 
 | # | Действие |
 |---|----------|
@@ -236,6 +271,7 @@ python happ_decrypt.py --self-test
 
 ```
 happ_decrypt.py      весь инструмент (логика, ключи, тест-векторы)
+happ-decrypt.cmd     запуск в Windows (абсолютный путь)
 requirements.txt     cryptography
 README.md
 LICENSE
@@ -270,6 +306,8 @@ python -m pip install -r requirements.txt
 
 ### 运行
 
+Windows 下最简单的启动方式是 `happ-decrypt.cmd`（使用绝对路径，不受当前目录影响）。
+
 ```bash
 # 交互式菜单（首次运行会选择语言）
 python happ_decrypt.py
@@ -294,6 +332,9 @@ python happ_decrypt.py --self-test
 ```
 
 ### 菜单
+
+菜单是全屏界面：清屏、居中显示带边框的窗口，支持**方向键 + Enter**、
+数字 `1`–`8` 和 `Q` 退出。
 
 | # | 功能 |
 |---|------|
@@ -326,6 +367,7 @@ python happ_decrypt.py --self-test
 
 ```
 happ_decrypt.py      全部功能（逻辑、密钥、测试向量）
+happ-decrypt.cmd     Windows 启动器（绝对路径）
 requirements.txt     cryptography
 README.md
 LICENSE

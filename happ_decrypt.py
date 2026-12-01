@@ -21,7 +21,9 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import sys
+import unicodedata
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -193,7 +195,7 @@ AES_GCM_KEYS = {
 }
 
 APP_NAME = "HappDecrypt"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 AES_GCM_IV = b"kkkkkkkkkkkk"
 
 HAPP_PREFIXES = (
@@ -782,6 +784,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Choose interface language",
         "tagline": "Happ / v2RayTun subscription decryptor",
         "menu_title": "Main menu",
+        "menu_footer": "Up/Down move  ·  Enter select  ·  1-8 jump  ·  Q quit",
         "m_decrypt": "Decrypt a link",
         "m_exit": "Exit",
         "m_file": "Decrypt links from a file",
@@ -847,6 +850,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Выберите язык интерфейса",
         "tagline": "Дешифратор подписок Happ / v2RayTun",
         "menu_title": "Главное меню",
+        "menu_footer": "↑/↓ выбор  ·  Enter подтвердить  ·  1-8 переход  ·  Q выход",
         "m_decrypt": "Расшифровать ссылку",
         "m_exit": "Выход",
         "m_file": "Расшифровать ссылки из файла",
@@ -912,6 +916,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "选择界面语言",
         "tagline": "Happ / v2RayTun 订阅解密器",
         "menu_title": "主菜单",
+        "menu_footer": "↑/↓ 移动  ·  Enter 选择  ·  1-8 跳转  ·  Q 退出",
         "m_decrypt": "解密一条链接",
         "m_exit": "退出",
         "m_file": "从文件解密多条链接",
@@ -1019,10 +1024,15 @@ class Palette:
     def dim(self, text: str) -> str:
         return self._wrap(text, "2")
 
+    def selected(self, text: str) -> str:
+        return self._wrap(text, "1;30;46")
 
-def enable_windows_terminal() -> None:
+
+def enable_windows_terminal() -> bool:
+    """Enable ANSI/VT processing. Returns False when it is unavailable."""
     if os.name != "nt":
-        return
+        return True
+    enabled = False
     try:
         import ctypes
 
@@ -1031,11 +1041,64 @@ def enable_windows_terminal() -> None:
             handle = kernel32.GetStdHandle(handle_id)
             mode = ctypes.c_uint32()
             if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-                kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+                if kernel32.SetConsoleMode(handle, mode.value | 0x0004):
+                    enabled = True
         kernel32.SetConsoleOutputCP(65001)
         kernel32.SetConsoleCP(65001)
     except Exception:  # noqa: BLE001
         pass
+    return enabled
+
+
+def try_enable_cjk_font() -> bool:
+    """Switch the classic console to a font that can draw Chinese glyphs."""
+    if os.name != "nt" or not sys.stdout.isatty():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class COORD(ctypes.Structure):
+            _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
+
+        class CONSOLE_FONT_INFOEX(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.ULONG),
+                ("nFont", wintypes.DWORD),
+                ("dwFontSize", COORD),
+                ("FontFamily", wintypes.UINT),
+                ("FontWeight", wintypes.UINT),
+                ("FaceName", wintypes.WCHAR * 32),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        current = CONSOLE_FONT_INFOEX()
+        current.cbSize = ctypes.sizeof(current)
+        if not kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(current)):
+            return False
+
+        candidates = (
+            "Microsoft YaHei", "Microsoft YaHei UI", "NSimSun", "SimSun",
+            "DengXian", "MS Gothic", "MingLiU",
+        )
+        for face in candidates:
+            trial = CONSOLE_FONT_INFOEX()
+            trial.cbSize = ctypes.sizeof(trial)
+            trial.nFont = current.nFont
+            trial.dwFontSize = current.dwFontSize
+            trial.FontFamily = current.FontFamily
+            trial.FontWeight = current.FontWeight
+            trial.FaceName = face
+            if kernel32.SetCurrentConsoleFontEx(handle, False, ctypes.byref(trial)):
+                check = CONSOLE_FONT_INFOEX()
+                check.cbSize = ctypes.sizeof(check)
+                if kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(check)):
+                    if check.FaceName.strip().lower() == face.lower():
+                        return True
+        return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def force_utf8_stdio() -> None:
@@ -1044,6 +1107,200 @@ def force_utf8_stdio() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:  # noqa: BLE001
             pass
+
+
+def display_width(text: str) -> int:
+    """Terminal cell width, counting CJK characters as two cells."""
+    width = 0
+    for char in text:
+        if unicodedata.combining(char):
+            continue
+        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+    return width
+
+
+def fit(text: str, width: int) -> str:
+    """Truncate and pad text to an exact display width."""
+    if width <= 0:
+        return ""
+    out = []
+    used = 0
+    for char in text:
+        cell = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        if used + cell > width:
+            break
+        out.append(char)
+        used += cell
+    if used < width and len(out) < len(text):
+        out.append("…")
+        used += 1
+    return "".join(out) + " " * max(0, width - used)
+
+
+def read_key() -> str:
+    """Read one key without echoing. Returns up/down/enter/esc or the character."""
+    if os.name == "nt":
+        import msvcrt
+
+        char = msvcrt.getwch()
+        if char in ("\x00", "\xe0"):
+            code = msvcrt.getwch()
+            return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(code, "")
+        if char in ("\r", "\n"):
+            return "enter"
+        if char == "\x1b":
+            return "esc"
+        if char == "\x03":
+            raise KeyboardInterrupt
+        if char == "\x08":
+            return "backspace"
+        return char
+
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        char = sys.stdin.read(1)
+        if char == "\x1b":
+            sequence = sys.stdin.read(2)
+            return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(
+                sequence, "esc"
+            )
+        if char in ("\r", "\n"):
+            return "enter"
+        if char == "\x03":
+            raise KeyboardInterrupt
+        return char
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+class Terminal:
+    def __init__(self, palette: Palette, ansi_ok: bool = True):
+        self.palette = palette
+        self.tty = bool(sys.stdin.isatty() and sys.stdout.isatty() and ansi_ok)
+
+    def size(self) -> os.terminal_size:
+        return shutil.get_terminal_size((80, 24))
+
+    def clear(self) -> None:
+        if self.tty:
+            sys.stdout.write("\033[H\033[2J\033[3J")
+        else:
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    def header(self, title: str, subtitle: Optional[str] = None) -> None:
+        self.clear()
+        cols = self.size().columns
+        palette = self.palette
+        print(palette.title("  " + title))
+        if subtitle:
+            print(palette.dim("  " + subtitle))
+        print(palette.dim("  " + "─" * max(12, min(cols - 6, 72))))
+        print()
+
+    def pause(self, t: Translator) -> None:
+        print()
+        try:
+            input(self.palette.dim("  " + t("press_enter")))
+        except EOFError:
+            pass
+
+
+class Menu:
+    """Full-screen single-choice menu with arrow keys and number shortcuts."""
+
+    def __init__(self, term: Terminal):
+        self.term = term
+        self.palette = term.palette
+
+    def run(self, items: list[str], title: str, subtitle: str = "",
+            footer: str = "", initial: int = 0) -> Optional[int]:
+        if not items:
+            return None
+        if not self.term.tty:
+            return self._plain(items, title, subtitle)
+
+        selected = initial
+        sys.stdout.write("\033[?25l")
+        try:
+            while True:
+                self._render(items, selected, title, subtitle, footer)
+                key = read_key()
+                if key in ("up", "k"):
+                    selected = (selected - 1) % len(items)
+                elif key in ("down", "j"):
+                    selected = (selected + 1) % len(items)
+                elif key == "enter":
+                    return selected
+                elif key in ("esc", "q"):
+                    return None
+                elif key and key.isdigit():
+                    number = int(key)
+                    if 1 <= number <= len(items):
+                        return number - 1
+        finally:
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
+
+    def _render(self, items: list[str], selected: int, title: str,
+                subtitle: str, footer: str) -> None:
+        palette = self.palette
+        cols, rows = self.term.size()
+        labels = [f"{index + 1}. {item}" for index, item in enumerate(items)]
+
+        width = 50
+        width = max(width, display_width(title) + 4 if title else 0)
+        width = max(width, display_width(subtitle) + 4 if subtitle else 0)
+        width = max(width, max(display_width(label) for label in labels) + 5)
+        width = max(width, display_width(footer) + 4 if footer else 0)
+        width = min(width, max(40, cols - 4))
+        inner = width - 2
+
+        lines = ["╔" + "═" * inner + "╗"]
+        if title:
+            lines.append("║" + palette.title(fit(" " + title, inner)) + "║")
+        if subtitle:
+            lines.append("║" + palette.dim(fit(" " + subtitle, inner)) + "║")
+        lines.append("╠" + "═" * inner + "╣")
+        for index, label in enumerate(labels):
+            if index == selected:
+                lines.append("║" + palette.selected(fit("> " + label, inner)) + "║")
+            else:
+                lines.append("║" + fit("  " + label, inner) + "║")
+        if footer:
+            lines.append("╠" + "═" * inner + "╣")
+            lines.append("║" + palette.dim(fit(" " + footer, inner)) + "║")
+        lines.append("╚" + "═" * inner + "╝")
+
+        top = max(0, (rows - len(lines)) // 2)
+        left = " " * max(0, (cols - width) // 2)
+        buffer = ["\033[H\033[2J\033[3J", "\n" * top]
+        buffer.extend(left + line + "\n" for line in lines)
+        sys.stdout.write("".join(buffer))
+        sys.stdout.flush()
+
+    def _plain(self, items: list[str], title: str, subtitle: str) -> Optional[int]:
+        print()
+        print(title)
+        if subtitle:
+            print(subtitle)
+        for index, item in enumerate(items, 1):
+            print(f"  {index}. {item}")
+        while True:
+            try:
+                raw = input("  > ").strip().lower()
+            except EOFError:
+                return None
+            if raw in ("q", "quit"):
+                return None
+            if raw.isdigit() and 1 <= int(raw) <= len(items):
+                return int(raw) - 1
+            print("  ?")
 
 
 # ---------------------------------------------------------------------------
@@ -1066,69 +1323,66 @@ def save_language(lang: str) -> None:
         pass
 
 
-def choose_language(palette: Palette) -> str:
-    print()
-    print(palette.title(f"  {APP_NAME}  ·  language / язык / 语言"))
-    print()
-    print("    1) English")
-    print("    2) Русский")
-    print("    3) 中文")
-    print()
-    while True:
-        try:
-            choice = input("  > ").strip()
-        except EOFError:
-            return "en"
-        mapping = {"1": "en", "2": "ru", "3": "zh", "en": "en", "ru": "ru", "zh": "zh"}
-        if choice.lower() in mapping:
-            lang = mapping[choice.lower()]
-            save_language(lang)
-            return lang
-        print("  " + "1/2/3")
+def choose_language(term: Terminal) -> Optional[str]:
+    labels = ["English", "Русский", "中文"]
+    index = Menu(term).run(labels, "Language  ·  Язык  ·  语言", "", "↑/↓  ·  Enter")
+    if index is None:
+        return None
+    lang = ("en", "ru", "zh")[index]
+    save_language(lang)
+    if lang == "zh":
+        try_enable_cjk_font()
+    return lang
 
 
 # ---------------------------------------------------------------------------
 # Menu actions
 # ---------------------------------------------------------------------------
 
-def _pause(t: Translator) -> None:
-    try:
-        input("\n" + t("press_enter"))
-    except EOFError:
-        pass
-
-
-def action_decrypt(t: Translator, palette: Palette) -> None:
+def action_decrypt(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_decrypt"))
     link = input(t("prompt_link")).strip()
     if not link:
         print(palette.warn(t("cancelled")))
+        term.pause(t)
         return
+
     info = inspect_link(link)
     if info.kind == "plain":
         print(palette.warn(t("not_encrypted")))
         print("  " + info.resolved)
+        term.pause(t)
         return
-    print(palette.dim(f"{t('detect_mode')}: {info.mode}"))
+
+    print(palette.dim(f"  {t('detect_mode')}: {info.mode}"))
+    print()
     try:
-        print(palette.ok(t("result")))
+        print(palette.ok("  " + t("result")))
         print("  " + decrypt_link(link))
     except HappError as exc:
-        print(palette.err(t("error") + " " + str(exc)))
+        print(palette.err("  " + t("error") + " " + str(exc)))
+    term.pause(t)
 
 
-def action_file(t: Translator, palette: Palette) -> None:
+def action_file(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_file"))
     raw = input(t("prompt_file")).strip().strip('"')
     path = Path(raw)
     if not path.exists():
-        print(palette.err(t("file_not_found", path=raw)))
+        print(palette.err("  " + t("file_not_found", path=raw)))
+        term.pause(t)
         return
+
     links = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
             links.append(line)
     if not links:
-        print(palette.warn(t("no_links")))
+        print(palette.warn("  " + t("no_links")))
+        term.pause(t)
         return
 
     ok = fail = 0
@@ -1141,110 +1395,110 @@ def action_file(t: Translator, palette: Palette) -> None:
             fail += 1
             print(palette.err(f"  [{index}/{len(links)}] {exc}"))
     print()
-    print(palette.accent(t("decrypted_count", ok=ok, fail=fail)))
+    print(palette.accent("  " + t("decrypted_count", ok=ok, fail=fail)))
+    term.pause(t)
 
 
-def action_fetch(t: Translator, palette: Palette) -> None:
+def action_fetch(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_fetch"))
     url = input(t("prompt_url")).strip()
     if not url:
         print(palette.warn(t("cancelled")))
+        term.pause(t)
         return
     hwid = input(t("prompt_hwid")).strip() or None
     ua = input(t("prompt_ua")).strip() or "happ"
-    print(palette.dim(t("fetching", url=url)))
+    print(palette.dim("  " + t("fetching", url=url)))
     try:
         text, encrypted = fetch_subscription(url, hwid=hwid, user_agent=ua)
     except Exception as exc:  # noqa: BLE001
-        print(palette.err(t("error") + " " + str(exc)))
+        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.pause(t)
         return
-    print(palette.ok(t("fetch_ok") if encrypted else t("plain_body")))
+    print()
+    print(palette.ok("  " + (t("fetch_ok") if encrypted else t("plain_body"))))
     print(text)
+    term.pause(t)
 
 
-def action_inspect(t: Translator, palette: Palette) -> None:
+def action_inspect(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_inspect"))
     link = input(t("prompt_link")).strip()
     if not link:
         print(palette.warn(t("cancelled")))
+        term.pause(t)
         return
     info = inspect_link(link)
-    print()
-    print(f"  {t('detect_kind')}:   {info.kind}")
-    print(f"  {t('detect_mode')}:   {info.mode or '-'}")
-    print(f"  {t('detect_len')}: {info.payload_length}")
+    print(f"  {t('detect_kind'):<14} {info.kind}")
+    print(f"  {t('detect_mode'):<14} {info.mode or '-'}")
+    print(f"  {t('detect_len'):<14} {info.payload_length}")
     if info.marker:
-        print(f"  {t('detect_marker')}: {info.marker}")
+        print(f"  {t('detect_marker'):<14} {info.marker}")
     if info.resolved != info.input:
-        print(f"  resolved:     {info.resolved}")
+        print(f"  {'resolved':<14} {info.resolved}")
+    term.pause(t)
 
 
-def action_selftest(t: Translator, palette: Palette) -> None:
-    print(palette.dim(t("selftest_title")))
+def action_selftest(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_selftest"), t("selftest_title"))
     ok = run_self_test()
     print()
     if ok:
-        print(palette.ok(t("selftest_pass")))
+        print(palette.ok("  " + t("selftest_pass")))
     else:
-        print(palette.err(t("selftest_fail")))
+        print(palette.err("  " + t("selftest_fail")))
+    term.pause(t)
 
 
-def show_help(t: Translator, palette: Palette) -> None:
-    print()
-    print(palette.accent(t("help")))
+def show_help(t: Translator, term: Terminal) -> None:
+    term.header(t("m_help"))
+    print(term.palette.accent(t("help")))
+    term.pause(t)
 
 
-def menu_labels(t: Translator) -> list[tuple[str, str]]:
-    return [
-        ("1", t("m_decrypt")),
-        ("2", t("m_exit")),
-        ("3", t("m_file")),
-        ("4", t("m_fetch")),
-        ("5", t("m_inspect")),
-        ("6", t("m_selftest")),
-        ("7", t("m_lang")),
-        ("8", t("m_help")),
-    ]
-
-
-def interactive_menu(lang: str, palette: Palette) -> None:
+def interactive_menu(lang: str, term: Terminal) -> None:
     while True:
         t = Translator(lang)
-        print()
-        print(palette.title("=" * 62))
-        print(palette.title(f"  {APP_NAME} {APP_VERSION}  ·  {t('tagline')}"))
-        print(palette.title("=" * 62))
-        for number, label in menu_labels(t):
-            print(f"  {palette.accent(number + ')')} {label}")
-        print(palette.dim("-" * 62))
-        try:
-            choice = input("  " + t("prompt_choice")).strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            print(t("bye"))
-            return
+        items = [
+            t("m_decrypt"),
+            t("m_exit"),
+            t("m_file"),
+            t("m_fetch"),
+            t("m_inspect"),
+            t("m_selftest"),
+            t("m_lang"),
+            t("m_help"),
+        ]
+        index = Menu(term).run(
+            items,
+            f"{APP_NAME} {APP_VERSION}",
+            t("tagline"),
+            t("menu_footer"),
+        )
 
-        if not choice:
-            continue
-        if choice == "1":
-            action_decrypt(t, palette)
-        elif choice == "2":
-            print(t("bye"))
+        if index is None or index == 1:
+            term.clear()
+            print("  " + t("bye"))
             return
-        elif choice == "3":
-            action_file(t, palette)
-        elif choice == "4":
-            action_fetch(t, palette)
-        elif choice == "5":
-            action_inspect(t, palette)
-        elif choice == "6":
-            action_selftest(t, palette)
-        elif choice == "7":
-            lang = choose_language(palette)
-            continue
-        elif choice in ("8", "h", "help", "?"):
-            show_help(t, palette)
-        else:
-            print(palette.warn(t("invalid_choice")))
-        _pause(t)
+        if index == 0:
+            action_decrypt(t, term)
+        elif index == 2:
+            action_file(t, term)
+        elif index == 3:
+            action_fetch(t, term)
+        elif index == 4:
+            action_inspect(t, term)
+        elif index == 5:
+            action_selftest(t, term)
+        elif index == 6:
+            chosen = choose_language(term)
+            if chosen:
+                lang = chosen
+        elif index == 7:
+            show_help(t, term)
 
 
 # ---------------------------------------------------------------------------
@@ -1311,11 +1565,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     force_utf8_stdio()
-    enable_windows_terminal()
+    ansi_ok = enable_windows_terminal()
 
     args = build_parser().parse_args(argv)
     use_color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
     palette = Palette(use_color)
+    term = Terminal(palette, ansi_ok)
 
     if AESGCM is None:
         lang = args.lang or load_saved_language() or "en"
@@ -1325,20 +1580,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     lang = args.lang or load_saved_language()
 
     if args.self_test:
-        lang = lang or "en"
         return 0 if run_self_test() else 1
 
     if args.link or args.file:
         return run_batch(args, lang or "en", palette)
 
     if lang is None:
-        lang = choose_language(palette)
+        lang = choose_language(term) or "en"
+
+    if lang == "zh":
+        try_enable_cjk_font()
 
     try:
-        interactive_menu(lang, palette)
+        interactive_menu(lang, term)
     except KeyboardInterrupt:
-        print()
-        print(Translator(lang)("bye"))
+        term.clear()
+        print("  " + Translator(lang)("bye"))
     return 0
 
 
