@@ -10,6 +10,9 @@ NekoBox, …) can read.
 happ://crypt5/neirJDWaFpKE...   ->   https://vpn.example/api/v1/client/subscribe?token=...
 ```
 
+The project is a single Python file: the key tables and the regression vectors
+are embedded, so there is nothing else to install or copy besides one dependency.
+
 ---
 
 ## English
@@ -32,8 +35,7 @@ happ://crypt5/neirJDWaFpKE...   ->   https://vpn.example/api/v1/client/subscribe
 python -m pip install -r requirements.txt
 ```
 
-Python 3.9+ is enough. On Windows the `happ-decrypt.cmd` wrapper will pick
-`py -3` or `python` automatically.
+Python 3.9+ is enough.
 
 ### Run
 
@@ -50,15 +52,15 @@ python happ_decrypt.py --file links.txt
 # fetch a subscription and strip the AES-GCM layer
 python happ_decrypt.py "https://vpn.example/sub/abc?key=key02" --fetch --hwid 1234 --ua happ
 
+# --fetch also accepts an encrypted link and decrypts it before requesting
+python happ_decrypt.py "happ://crypt5/..." --fetch
+
 # JSON for scripts
 python happ_decrypt.py "happ://crypt4/..." --json
 
 # tests
 python happ_decrypt.py --self-test
-python -m unittest discover -s tests -v
 ```
-
-On Windows you can also use `happ-decrypt.cmd "happ://crypt5/..."`.
 
 ### Menu
 
@@ -116,20 +118,16 @@ payload
   ├─ swap adjacent byte pairs, base64 decode -> the original URL
 ```
 
-### Project layout
+### Files
 
 ```
-happ_decrypt.py            CLI, menu, i18n, decryption logic
-keys.py                    RSA/AES key tables (auto-generated)
-requirements.txt           cryptography
-happ-decrypt.cmd           Windows launcher
-tests/test_happ_decrypt.py unittest suite
-tests/vectors.json         23 reference links produced by the hpwnr binary
-tools/build_keys.py        regenerate keys.py from keys.rs
-legacy/powershell/         original PowerShell implementation (kept for reference)
+happ_decrypt.py      the whole tool (logic, keys, test vectors)
+requirements.txt     cryptography
+README.md
+LICENSE
 ```
 
-### Tests
+### Self-test
 
 `--self-test` runs 26 checks: NIST AES-128-GCM vectors, the RFC 8439
 ChaCha20-Poly1305 vector, and 23 end-to-end links (every format, both `crypt5`
@@ -138,25 +136,21 @@ the `hpwnr` project's binary and are decrypted independently here.
 
 ```bash
 python happ_decrypt.py --self-test
-python -m unittest discover -s tests -v
 ```
 
-### Regenerating the key tables
+### Key tables
 
-The keys are public — they are embedded in the Happ/v2RayTun clients and
-published by `hpwnr`. If they rotate, rebuild `keys.py`:
-
-```bash
-python tools/build_keys.py /path/to/hpwnr/src/keys.rs
-```
+The RSA and AES keys are embedded in the `Key material` section of
+`happ_decrypt.py`. They are public — they live inside the Happ/v2RayTun clients
+and are published by `hpwnr`. An unknown `crypt5` marker means the table no
+longer matches the current app version; replace that section with a fresh table
+in that case.
 
 ### Notes
 
 - Use it only with subscriptions you are entitled to access.
 - The tool does not bypass provider authentication; it only decodes links you
   already have.
-- An unknown `crypt5` marker means the embedded key table no longer matches the
-  app version.
 
 ### License
 
@@ -171,6 +165,9 @@ MIT — see `LICENSE`.
 Дешифратор подписок **Happ** и **v2RayTun**: превращает ссылку
 `happ://crypt...` обратно в обычный URL подписки, который понимают Karing,
 sing-box, v2rayN, NekoBox и другие клиенты.
+
+Весь инструмент — один файл `happ_decrypt.py`: таблицы ключей и тест-векторы
+встроены, поэтому больше ничего копировать не нужно.
 
 ### Установка
 
@@ -195,15 +192,15 @@ python happ_decrypt.py --file links.txt
 # скачать подписку и снять AES-GCM
 python happ_decrypt.py "https://vpn.example/sub/abc?key=key02" --fetch --hwid 1234 --ua happ
 
+# одна ссылка в одну команду: расшифровать и сразу скачать
+python happ_decrypt.py "happ://crypt5/..." --fetch
+
 # JSON
 python happ_decrypt.py "happ://crypt4/..." --json
 
 # тесты
 python happ_decrypt.py --self-test
-python -m unittest discover -s tests -v
 ```
-
-В Windows можно запускать через `happ-decrypt.cmd "happ://crypt5/..."`.
 
 ### Меню
 
@@ -235,12 +232,17 @@ python -m unittest discover -s tests -v
 `v2raytun://crypt/` (RSA-4096). Обёртки `happ://add/`, `v2raytun://import/`,
 `incy://add|import/` и ссылки внутри `https://` разворачиваются автоматически.
 
-### Тесты и ключи
+### Файлы и тесты
+
+```
+happ_decrypt.py      весь инструмент (логика, ключи, тест-векторы)
+requirements.txt     cryptography
+README.md
+LICENSE
+```
 
 ```bash
-python happ_decrypt.py --self-test     # 26 проверок
-python -m unittest discover -s tests
-python tools/build_keys.py path/keys.rs   # пересобрать keys.py
+python happ_decrypt.py --self-test   # 26 проверок
 ```
 
 ### Лицензия
@@ -255,6 +257,8 @@ MIT — см. `LICENSE`.
 
 **Happ / v2RayTun** 订阅链接解密器：把 `happ://crypt...` 链接还原成普通的
 订阅 URL，Karing、sing-box、v2rayN、NekoBox 等客户端都能直接使用。
+
+整个工具就是一个 `happ_decrypt.py`：密钥表和测试向量都已内嵌，无需其他文件。
 
 ### 安装
 
@@ -279,15 +283,15 @@ python happ_decrypt.py --file links.txt
 # 获取订阅并解密 AES-GCM 响应体
 python happ_decrypt.py "https://vpn.example/sub/abc?key=key02" --fetch --hwid 1234 --ua happ
 
+# 也可以直接传入加密链接，先解密再下载
+python happ_decrypt.py "happ://crypt5/..." --fetch
+
 # JSON 输出
 python happ_decrypt.py "happ://crypt4/..." --json
 
 # 测试
 python happ_decrypt.py --self-test
-python -m unittest discover -s tests -v
 ```
-
-Windows 下也可以使用 `happ-decrypt.cmd "happ://crypt5/..."`。
 
 ### 菜单
 
@@ -318,12 +322,17 @@ Windows 下也可以使用 `happ-decrypt.cmd "happ://crypt5/..."`。
 `happ://add/`、`v2raytun://import/`、`incy://add|import/` 以及嵌入在
 `https://` 中的链接会自动展开。
 
-### 测试与密钥
+### 文件与测试
+
+```
+happ_decrypt.py      全部功能（逻辑、密钥、测试向量）
+requirements.txt     cryptography
+README.md
+LICENSE
+```
 
 ```bash
-python happ_decrypt.py --self-test     # 26 项检查
-python -m unittest discover -s tests
-python tools/build_keys.py path/keys.rs   # 重新生成 keys.py
+python happ_decrypt.py --self-test   # 26 项检查
 ```
 
 ### 许可证
