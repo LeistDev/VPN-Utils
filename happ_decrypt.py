@@ -1258,7 +1258,7 @@ class Menu:
         width = max(width, display_width(subtitle) + 4 if subtitle else 0)
         width = max(width, max(display_width(label) for label in labels) + 5)
         width = max(width, display_width(footer) + 4 if footer else 0)
-        width = min(width, max(40, cols - 4))
+        width = min(width, max(20, cols - 4))
         inner = width - 2
 
         lines = ["╔" + "═" * inner + "╗"]
