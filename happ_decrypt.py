@@ -860,7 +860,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ] (optional): ",
         "invalid_choice": "No such item. Enter a number from the menu.",
         "press_enter": "Press Enter to continue...",
-        "input_hint": "Enter \u2014 confirm   \u00b7   Esc \u2014 cancel   \u00b7   Backspace \u2014 delete",
+        "input_hint": "Enter: confirm   \u00b7   Esc: cancel   \u00b7   Backspace: delete",
         "bye": "Bye.",
         "result": "Result:",
         "error": "Error:",
@@ -981,7 +981,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ] (необязательно): ",
         "invalid_choice": "Такого пункта нет. Введите номер из меню.",
         "press_enter": "Нажмите Enter, чтобы продолжить...",
-        "input_hint": "Enter \u2014 подтвердить   \u00b7   Esc \u2014 отмена   \u00b7   Backspace \u2014 удалить",
+        "input_hint": "Enter: подтвердить   \u00b7   Esc: отмена   \u00b7   Backspace: удалить",
         "bye": "До встречи.",
         "result": "Результат:",
         "error": "Ошибка:",
@@ -1096,7 +1096,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ]（可选）：",
         "invalid_choice": "没有这个选项，请输入菜单中的数字。",
         "press_enter": "按 Enter 继续...",
-        "input_hint": "Enter \u2014 \u786e\u8ba4   \u00b7   Esc \u2014 \u53d6\u6d88   \u00b7   Backspace \u2014 \u5220\u9664",
+        "input_hint": "Enter: \u786e\u8ba4   \u00b7   Esc: \u53d6\u6d88   \u00b7   Backspace: \u5220\u9664",
         "bye": "再见。",
         "result": "结果：",
         "error": "错误：",
@@ -1658,7 +1658,7 @@ class Terminal:
         print("  " + palette.gradient(APP_NAME) + "  " +
               palette.muted(f"v{APP_VERSION}"))
         print()
-        print("  " + palette.brand("\u25c6") + "  " + palette.title(title))
+        print("  " + palette.brand("\u25cf") + "  " + palette.title(title))
         if subtitle:
             print("  " + palette.dim("   " + subtitle))
         print("  " + palette.border("\u2500" * width))
@@ -2145,6 +2145,7 @@ def action_decrypt(t: Translator, term: Terminal) -> None:
         term.pause(t)
         return
 
+    print()
     term.panel(t("result"), [
         ("muted", f"{t('detect_mode')}: {info.mode}"),
         ("blank", ""),
@@ -2281,6 +2282,7 @@ def action_devices(t: Translator, term: Terminal) -> None:
     except Exception as exc:  # noqa: BLE001
         rows.insert(0, ("err", t("error") + " " + str(exc)))
     rows += [("blank", ""), ("dim", t("dev_note"))]
+    print()
     term.panel("", rows)
     print()
 
@@ -2306,7 +2308,7 @@ def interactive_menu(lang: str, term: Terminal) -> None:
             f"v{APP_VERSION}   \u00b7   {t('tagline')}",
             t("menu_footer"),
             extras={"l": "language"},
-            icons=["\u25c6", "\u25c7", "\u25ab", "\u25ba", "\u25a0"],
+            icons=["\u25cf", "\u25cb", "\u25a0", "\u25ba", "\u25b2"],
         )
         if result is None:
             term.leave()
@@ -2843,6 +2845,7 @@ def action_security(t: Translator, term: Terminal) -> None:
         card.append(("warn", t("lint_http")))
     if not flagged and not http_source:
         card.append(("ok", t("lint_none")))
+    print()
     term.panel("", card)
     term.pause(t)
 
