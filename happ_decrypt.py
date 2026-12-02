@@ -790,6 +790,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "tagline": "Happ / v2RayTun subscription decryptor",
         "menu_title": "Main menu",
         "menu_footer": "↑/↓ select   ·   Enter open   ·   L language   ·   Q quit",
+        "subs_footer": "↑/↓ select · Enter open · Esc / Q back",
         "m_decrypt": "Decrypt a link",
         "m_exit": "Exit",
         "m_file": "Decrypt links from a file",
@@ -904,6 +905,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "tagline": "Дешифратор подписок Happ / v2RayTun",
         "menu_title": "Главное меню",
         "menu_footer": "↑/↓ выбор   ·   Enter открыть   ·   L язык   ·   Q выход",
+        "subs_footer": "↑/↓ выбор · Enter открыть · Esc / Q назад",
         "m_decrypt": "Расшифровать ссылку",
         "m_exit": "Выход",
         "m_file": "Расшифровать ссылки из файла",
@@ -1018,6 +1020,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "tagline": "Happ / v2RayTun 订阅解密器",
         "menu_title": "主菜单",
         "menu_footer": "↑/↓ 选择   ·   Enter 打开   ·   L 语言   ·   Q 退出",
+        "subs_footer": "↑/↓ 选择 · Enter 打开 · Esc / Q 返回",
         "m_decrypt": "解密一条链接",
         "m_exit": "退出",
         "m_file": "从文件解密多条链接",
@@ -1173,7 +1176,7 @@ class Palette:
         return self._wrap(text, "2")
 
     def selected(self, text: str) -> str:
-        return self._wrap(text, "1;30;46")
+        return self._wrap(text, "1;30;106")
 
 
 def enable_windows_terminal() -> bool:
@@ -1268,21 +1271,29 @@ def display_width(text: str) -> int:
 
 
 def fit(text: str, width: int) -> str:
-    """Truncate and pad text to an exact display width."""
+    """Fit text to a terminal cell width, adding an ellipsis if needed."""
     if width <= 0:
         return ""
+
+    total = display_width(text)
+    if total <= width:
+        return text + " " * (width - total)
+
+    ellipsis = "..."
+    limit = width - display_width(ellipsis)
     out = []
     used = 0
+
     for char in text:
-        cell = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-        if used + cell > width:
+        cells = display_width(char)
+        if used + cells > limit:
             break
         out.append(char)
-        used += cell
-    if used < width and len(out) < len(text):
-        out.append("…")
-        used += 1
-    return "".join(out) + " " * max(0, width - used)
+        used += cells
+
+    out.append(ellipsis)
+    used += display_width(ellipsis)
+    return "".join(out) + " " * (width - used)
 
 
 def read_key() -> str:
@@ -1343,13 +1354,20 @@ class Terminal:
 
     def header(self, title: str, subtitle: Optional[str] = None) -> None:
         self.clear()
-        cols = self.size().columns
         palette = self.palette
-        print(palette.title("  " + title))
+        width = max(1, min(72, self.size().columns - 3))
+
+        print(palette.dim("  " + fit(f"{APP_NAME} / v{APP_VERSION}", width).rstrip()))
+        print(palette.title("  " + fit(title, width).rstrip()))
         if subtitle:
-            print(palette.dim("  " + subtitle))
-        print(palette.dim("  " + "─" * max(12, min(cols - 6, 72))))
+            print(palette.dim("  " + fit(subtitle, width).rstrip()))
+        print(palette.accent("  " + "─" * width))
         print()
+
+    def prompt(self, text: str) -> str:
+        if not self.tty:
+            return input(text)
+        return input("  " + self.palette.accent("› ") + text.rstrip() + " ")
 
     def pause(self, t: Translator) -> None:
         print()
@@ -1402,37 +1420,67 @@ class Menu:
                 subtitle: str, footer: str) -> None:
         palette = self.palette
         cols, rows = self.term.size()
-        labels = [f"{index + 1}. {item}" for index, item in enumerate(items)]
+        labels = [f"{index:02d}  {item}" for index, item in enumerate(items, 1)]
+        number_width = len(str(len(items))) if len(items) > 99 else 2
 
-        width = 50
-        width = max(width, display_width(title) + 4 if title else 0)
-        width = max(width, display_width(subtitle) + 4 if subtitle else 0)
-        width = max(width, max(display_width(label) for label in labels) + 5)
-        width = max(width, display_width(footer) + 4 if footer else 0)
-        width = min(width, max(20, cols - 4))
-        inner = width - 2
+        # Leave the last terminal column unused to avoid automatic wrapping.
+        available = max(1, cols - 1)
+        desired = max(
+            48,
+            display_width(title) + 6,
+            display_width(subtitle) + 6,
+            display_width(footer) + 6,
+            max(display_width(label) for label in labels) + 8,
+        )
+        width = min(desired, available, 78)
+        lines = []
 
-        lines = ["╔" + "═" * inner + "╗"]
-        if title:
-            lines.append("║" + palette.title(fit(" " + title, inner)) + "║")
-        if subtitle:
-            lines.append("║" + palette.dim(fit(" " + subtitle, inner)) + "║")
-        lines.append("╠" + "═" * inner + "╣")
-        for index, label in enumerate(labels):
-            if index == selected:
-                lines.append("║" + palette.selected(fit("> " + label, inner)) + "║")
-            else:
-                lines.append("║" + fit("  " + label, inner) + "║")
-        if footer:
-            lines.append("╠" + "═" * inner + "╣")
-            lines.append("║" + palette.dim(fit(" " + footer, inner)) + "║")
-        lines.append("╚" + "═" * inner + "╝")
+        if width < 24 or rows < 8:
+            # In a tiny terminal, prioritize the current action over decoration.
+            if rows >= 2 and title:
+                lines.append(palette.title(fit(title, width)))
+            lines.append(palette.title(fit("› " + labels[selected], width)))
+        else:
+            inner = width - 2
+            edge = palette.accent
+
+            def divider(left: str, right: str) -> str:
+                return edge(left + "─" * inner + right)
+
+            def row(text: str, style) -> str:
+                return edge("│") + style(fit("  " + text, inner)) + edge("│")
+
+            lines.append(divider("╭", "╮"))
+            if title:
+                lines.append(row(title, palette.title))
+            if subtitle and rows >= 10:
+                lines.append(row(subtitle, palette.dim))
+            lines.append(divider("├", "┤"))
+
+            show_footer = bool(footer) and rows >= 11
+            visible = max(1, rows - len(lines) - 1 - (2 if show_footer else 0))
+            start = max(0, min(selected - visible // 2, len(items) - visible))
+            end = min(len(items), start + visible)
+
+            for index in range(start, end):
+                active = index == selected
+                marker = palette.accent("›") if active else " "
+                number = f"{index + 1:0{number_width}d}"
+                badge = palette.selected(number) if active else palette.dim(number)
+                label = fit(items[index], inner - number_width - 5)
+                if active:
+                    label = palette.title(label)
+                lines.append(edge("│") + f" {marker} {badge}  {label}" + edge("│"))
+
+            if show_footer:
+                lines.append(divider("├", "┤"))
+                lines.append(row(footer, palette.dim))
+            lines.append(divider("╰", "╯"))
 
         top = max(0, (rows - len(lines)) // 2)
         left = " " * max(0, (cols - width) // 2)
-        buffer = ["\033[H\033[2J\033[3J", "\n" * top]
-        buffer.extend(left + line + "\n" for line in lines)
-        sys.stdout.write("".join(buffer))
+        frame = "\r\n".join(left + line for line in lines)
+        sys.stdout.write("\033[H\033[2J" + "\r\n" * top + frame)
         sys.stdout.flush()
 
     def _plain(self, items: list[str], title: str, subtitle: str,
@@ -1517,7 +1565,7 @@ def choose_language(term: Terminal) -> Optional[str]:
 def action_decrypt(t: Translator, term: Terminal) -> None:
     palette = term.palette
     term.header(t("m_decrypt"))
-    link = input(t("prompt_link")).strip()
+    link = term.prompt(t("prompt_link")).strip()
     if not link:
         print(palette.warn(t("cancelled")))
         term.pause(t)
@@ -1639,14 +1687,14 @@ def serve_subscription(text: str, t: Translator, term: Terminal) -> None:
 def action_devices(t: Translator, term: Terminal) -> None:
     palette = term.palette
     term.header(t("m_devices"))
-    url = input(t("prompt_url")).strip()
+    url = term.prompt(t("prompt_url")).strip()
     if not url:
         print(palette.warn("  " + t("cancelled")))
         term.pause(t)
         return
 
     saved = get_or_create_hwid()
-    entered = input(t("dev_hwid_prompt")).strip()
+    entered = term.prompt(t("dev_hwid_prompt")).strip()
     hwid = entered or saved
 
     print(palette.dim("  " + t("dev_hwid_using", hwid=hwid)))
@@ -1669,7 +1717,7 @@ def action_devices(t: Translator, term: Terminal) -> None:
     print(palette.dim("  " + t("dev_note")))
     print()
 
-    answer = input(t("dev_serve_ask")).strip().lower()
+    answer = term.prompt(t("dev_serve_ask")).strip().lower()
     if answer in ("y", "yes", "д", "да", "是", "s", "sim"):
         serve_subscription(text, t, term)
     term.pause(t)
@@ -1909,7 +1957,7 @@ def serve_merged(t: Translator, term: Terminal) -> None:
         term.pause(t)
         return
 
-    raw = input(t("serve_interval")).strip()
+    raw = term.prompt(t("serve_interval")).strip()
     try:
         hours = float(raw) if raw else 6.0
     except ValueError:
@@ -1968,13 +2016,13 @@ def _subscription_host(url: str) -> str:
 def _add_subscription(t: Translator, term: Terminal) -> None:
     palette = term.palette
     term.header(t("s_add"))
-    name = input(t("sub_name")).strip()
-    url = input(t("prompt_url")).strip()
+    name = term.prompt(t("sub_name")).strip()
+    url = term.prompt(t("prompt_url")).strip()
     if not url:
         print(palette.warn("  " + t("cancelled")))
         term.pause(t)
         return
-    hwid = input(t("dev_hwid_prompt")).strip() or get_or_create_hwid()
+    hwid = term.prompt(t("dev_hwid_prompt")).strip() or get_or_create_hwid()
     if not name:
         name = _subscription_host(url)
     try:
@@ -2000,7 +2048,7 @@ def _remove_subscription(t: Translator, term: Terminal) -> None:
         return
     for index, subscription in enumerate(subscriptions, 1):
         print(f"  {index}. {subscription.get('name')} — {_subscription_host(subscription['url'])}")
-    raw = input(t("sub_index")).strip()
+    raw = term.prompt(t("sub_index")).strip()
     if not raw:
         print(palette.warn("  " + t("cancelled")))
         term.pause(t)
@@ -2077,7 +2125,7 @@ def action_subscriptions(t: Translator, term: Terminal) -> None:
             t("s_add"), t("s_remove"), t("s_list"),
             t("s_refresh"), t("s_serve"), t("s_back"),
         ]
-        index = Menu(term).run(items, t("m_subs"), t("subs_sub"), t("menu_footer"))
+        index = Menu(term).run(items, t("m_subs"), t("subs_sub"), t("subs_footer"))
         if index is None or index == 5:
             return
         if index == 0:
@@ -2097,7 +2145,7 @@ def action_share(t: Translator, term: Terminal) -> None:
     term.header(t("m_share"))
     last = load_config().get("last_serve", "")
     hint = f" [{last}]" if last else ""
-    url = input(t("share_prompt") + hint + ": ").strip()
+    url = term.prompt(t("share_prompt") + hint + ": ").strip()
     if not url:
         url = last
     if not url:
@@ -2187,7 +2235,7 @@ def entries_for(source: str) -> tuple[list[str], Optional[str]]:
 def action_security(t: Translator, term: Terminal) -> None:
     palette = term.palette
     term.header(t("m_security"))
-    source = input(t("lint_prompt")).strip()
+    source = term.prompt(t("lint_prompt")).strip()
     if not source:
         print(palette.warn("  " + t("cancelled")))
         term.pause(t)
