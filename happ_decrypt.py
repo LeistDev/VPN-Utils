@@ -342,6 +342,10 @@ class HappError(Exception):
     """A link was recognized but could not be decrypted."""
 
 
+class Cancelled(Exception):
+    """Esc was pressed: return to the previous screen."""
+
+
 # ---------------------------------------------------------------------------
 # Base64 and byte helpers
 # ---------------------------------------------------------------------------
@@ -789,7 +793,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Choose interface language",
         "tagline": "Happ / v2RayTun subscription decryptor",
         "menu_title": "Main menu",
-        "menu_footer": "↑/↓ select   ·   Enter open   ·   L language   ·   Q quit",
+        "menu_footer": "↑/↓ select   ·   Enter open   ·   L language   ·   Esc / Q quit",
         "subs_footer": "↑/↓ select · Enter open · Esc / Q back",
         "m_decrypt": "Decrypt a link",
         "m_exit": "Exit",
@@ -904,7 +908,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Выберите язык интерфейса",
         "tagline": "Дешифратор подписок Happ / v2RayTun",
         "menu_title": "Главное меню",
-        "menu_footer": "↑/↓ выбор   ·   Enter открыть   ·   L язык   ·   Q выход",
+        "menu_footer": "↑/↓ выбор   ·   Enter открыть   ·   L язык   ·   Esc / Q выход",
         "subs_footer": "↑/↓ выбор · Enter открыть · Esc / Q назад",
         "m_decrypt": "Расшифровать ссылку",
         "m_exit": "Выход",
@@ -1019,7 +1023,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "选择界面语言",
         "tagline": "Happ / v2RayTun 订阅解密器",
         "menu_title": "主菜单",
-        "menu_footer": "↑/↓ 选择   ·   Enter 打开   ·   L 语言   ·   Q 退出",
+        "menu_footer": "↑/↓ 选择   ·   Enter 打开   ·   L 语言   ·   Esc / Q 退出",
         "subs_footer": "↑/↓ 选择 · Enter 打开 · Esc / Q 返回",
         "m_decrypt": "解密一条链接",
         "m_exit": "退出",
@@ -1324,7 +1328,14 @@ def read_key() -> str:
         tty.setraw(fd)
         char = sys.stdin.read(1)
         if char == "\x1b":
-            sequence = sys.stdin.read(2)
+            import select
+
+            sequence = ""
+            for _ in range(2):
+                ready, _, _ = select.select([fd], [], [], 0.01)
+                if not ready:
+                    break
+                sequence += sys.stdin.read(1)
             return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(
                 sequence, "esc"
             )
@@ -1364,17 +1375,54 @@ class Terminal:
         print(palette.accent("  " + "─" * width))
         print()
 
+    def read_line(self, text: str) -> str:
+        sys.stdout.write("  " + self.palette.accent("› ") + text.rstrip() + " ")
+        sys.stdout.flush()
+        chars: list[str] = []
+        while True:
+            key = read_key()
+            if key == "enter":
+                sys.stdout.write("\r\n")
+                sys.stdout.flush()
+                return "".join(chars)
+            if key == "esc":
+                sys.stdout.write("\r\n")
+                sys.stdout.flush()
+                raise Cancelled()
+            if key == "backspace":
+                if chars:
+                    removed = chars.pop()
+                    sys.stdout.write("\b \b" * display_width(removed))
+                    sys.stdout.flush()
+                continue
+            if len(key) == 1 and key >= " " and key != "\x7f":
+                chars.append(key)
+                sys.stdout.write(key)
+                sys.stdout.flush()
+
     def prompt(self, text: str) -> str:
         if not self.tty:
-            return input(text)
-        return input("  " + self.palette.accent("› ") + text.rstrip() + " ")
+            try:
+                return input(text)
+            except EOFError:
+                raise Cancelled()
+        return self.read_line(text)
 
     def pause(self, t: Translator) -> None:
+        if not self.tty:
+            print()
+            try:
+                input(self.palette.dim("  " + t("press_enter")))
+            except EOFError:
+                pass
+            return
         print()
-        try:
-            input(self.palette.dim("  " + t("press_enter")))
-        except EOFError:
+        sys.stdout.write(self.palette.dim("  " + t("press_enter")))
+        sys.stdout.flush()
+        while read_key() not in ("enter", "esc", "q"):
             pass
+        sys.stdout.write("\r\n")
+        sys.stdout.flush()
 
 
 class Menu:
@@ -1748,16 +1796,19 @@ def interactive_menu(lang: str, term: Terminal) -> None:
             if chosen:
                 lang = chosen
             continue
-        if result == 0:
-            action_decrypt(t, term)
-        elif result == 1:
-            action_devices(t, term)
-        elif result == 2:
-            action_subscriptions(t, term)
-        elif result == 3:
-            action_share(t, term)
-        else:
-            action_security(t, term)
+        try:
+            if result == 0:
+                action_decrypt(t, term)
+            elif result == 1:
+                action_devices(t, term)
+            elif result == 2:
+                action_subscriptions(t, term)
+            elif result == 3:
+                action_share(t, term)
+            else:
+                action_security(t, term)
+        except Cancelled:
+            continue
 
 
 # ---------------------------------------------------------------------------
@@ -2128,16 +2179,19 @@ def action_subscriptions(t: Translator, term: Terminal) -> None:
         index = Menu(term).run(items, t("m_subs"), t("subs_sub"), t("subs_footer"))
         if index is None or index == 5:
             return
-        if index == 0:
-            _add_subscription(t, term)
-        elif index == 1:
-            _remove_subscription(t, term)
-        elif index == 2:
-            _list_subscriptions(t, term)
-        elif index == 3:
-            _refresh_subscriptions(t, term)
-        else:
-            serve_merged(t, term)
+        try:
+            if index == 0:
+                _add_subscription(t, term)
+            elif index == 1:
+                _remove_subscription(t, term)
+            elif index == 2:
+                _list_subscriptions(t, term)
+            elif index == 3:
+                _refresh_subscriptions(t, term)
+            else:
+                serve_merged(t, term)
+        except Cancelled:
+            continue
 
 
 def action_share(t: Translator, term: Terminal) -> None:
