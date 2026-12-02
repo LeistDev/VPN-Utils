@@ -879,6 +879,11 @@ STRINGS: dict[str, dict[str, str]] = {
             'The "cryptography" package is required.\n'
             "Install it with:  pip install cryptography"
         ),
+        "cjk_font_warning": (
+            "Chinese needs a console font with CJK glyphs (Microsoft YaHei or "
+            "SimSun). Set it in the console properties (title bar -> Properties "
+            "-> Font) and switch language again. Falling back to English for now."
+        ),
         "cancelled": "Cancelled.",
         "line_error": "line {n}: {err}",
         "decrypted_count": "Done: {ok} decrypted, {fail} failed.",
@@ -1227,30 +1232,43 @@ def try_enable_cjk_font() -> bool:
             ]
 
         kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleOutputCP(65001)
+        kernel32.SetConsoleCP(65001)
         handle = kernel32.GetStdHandle(-11)
+
         current = CONSOLE_FONT_INFOEX()
         current.cbSize = ctypes.sizeof(current)
-        if not kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(current)):
-            return False
+        has_current = bool(
+            kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(current))
+        )
+        height = 16
+        if has_current and current.dwFontSize.Y:
+            height = max(16, int(current.dwFontSize.Y))
 
         candidates = (
             "Microsoft YaHei", "Microsoft YaHei UI", "NSimSun", "SimSun",
-            "DengXian", "MS Gothic", "MingLiU",
+            "DengXian", "MS Gothic", "MingLiU", "Arial Unicode MS",
         )
         for face in candidates:
             trial = CONSOLE_FONT_INFOEX()
             trial.cbSize = ctypes.sizeof(trial)
-            trial.nFont = current.nFont
-            trial.dwFontSize = current.dwFontSize
-            trial.FontFamily = current.FontFamily
-            trial.FontWeight = current.FontWeight
+            # A fresh face must not reuse the old font index or family bits.
+            trial.nFont = 0
+            trial.dwFontSize = COORD(0, height)
+            trial.FontFamily = 0
+            trial.FontWeight = 400
             trial.FaceName = face
-            if kernel32.SetCurrentConsoleFontEx(handle, False, ctypes.byref(trial)):
-                check = CONSOLE_FONT_INFOEX()
-                check.cbSize = ctypes.sizeof(check)
-                if kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(check)):
-                    if check.FaceName.strip().lower() == face.lower():
-                        return True
+            if not kernel32.SetCurrentConsoleFontEx(handle, False, ctypes.byref(trial)):
+                continue
+            check = CONSOLE_FONT_INFOEX()
+            check.cbSize = ctypes.sizeof(check)
+            if kernel32.GetCurrentConsoleFontEx(handle, False, ctypes.byref(check)):
+                if check.FaceName.strip().lower() == face.lower():
+                    return True
+
+        if has_current:
+            current.cbSize = ctypes.sizeof(current)
+            kernel32.SetCurrentConsoleFontEx(handle, False, ctypes.byref(current))
         return False
     except Exception:  # noqa: BLE001
         return False
@@ -1616,15 +1634,34 @@ def get_or_create_hwid() -> str:
 
 
 def choose_language(term: Terminal) -> Optional[str]:
-    labels = ["English", "Русский", "中文"]
-    index = Menu(term).run(labels, "Language  ·  Язык  ·  语言", "", "↑/↓  ·  Enter")
+    # Deliberately Latin/Cyrillic labels: the console may not have a CJK font
+    # yet, and this screen is shown before the font switch.
+    labels = ["English", "Русский", "Chinese"]
+    index = Menu(term).run(labels, "Language  ·  Язык  ·  Chinese", "", "↑/↓  ·  Enter")
     if index is None:
         return None
     lang = ("en", "ru", "zh")[index]
     save_language(lang)
-    if lang == "zh":
-        try_enable_cjk_font()
     return lang
+
+
+def ensure_language(lang: str, palette: Palette) -> str:
+    """Make sure Chinese can actually be rendered, or fall back to English."""
+    if lang != "zh" or not sys.stdout.isatty():
+        return lang
+    if os.environ.get("WT_SESSION"):
+        # Windows Terminal has its own CJK fallback.
+        return lang
+    if try_enable_cjk_font():
+        return lang
+
+    print()
+    print(palette.warn("  " + STRINGS["en"]["cjk_font_warning"]))
+    try:
+        input("  Press Enter...")
+    except EOFError:
+        pass
+    return "en"
 
 
 # ---------------------------------------------------------------------------
@@ -1815,7 +1852,7 @@ def interactive_menu(lang: str, term: Terminal) -> None:
         if result == "language":
             chosen = choose_language(term)
             if chosen:
-                lang = chosen
+                lang = ensure_language(chosen, palette)
             continue
         try:
             if result == 0:
@@ -2426,8 +2463,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if lang is None:
         lang = choose_language(term) or "en"
 
-    if lang == "zh":
-        try_enable_cjk_font()
+    lang = ensure_language(lang, palette)
 
     try:
         interactive_menu(lang, term)

@@ -103,10 +103,11 @@ previous output.
 The chosen language is remembered in `~/.happ_decrypt.json`; `--lang en|ru|zh`
 overrides it for one run.
 
-If Chinese characters appear as boxes, the script tries to switch the classic
-console to Microsoft YaHei / SimSun automatically. If the font is not installed,
-change the console font manually (right-click the window title → Properties →
-Font).
+The Chinese interface needs a console font with CJK glyphs. When Chinese is
+selected, the script switches the classic console to Microsoft YaHei / SimSun
+automatically. If that is not possible, it shows a short notice and falls back to
+English; set the font manually (title bar → Properties → Font) and pick Chinese
+again. Windows Terminal already provides its own CJK fallback.
 
 #### Launch troubleshooting
 
