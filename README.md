@@ -27,7 +27,15 @@ are embedded, so there is nothing else to install or copy besides one dependency
   body (`?key=keyNN` + `Encrypt-Tag` header).
 - Interactive menu, one-shot command line, JSON output and a built-in test suite.
 - Interface in **English**, **Russian** and **Chinese**.
-- One dependency: [`cryptography`](https://pypi.org/project/cryptography/).
+- Merge several provider subscriptions, deduplicate nodes, prefix them by
+  provider, diff changes between refreshes and serve the result from one local
+  URL with auto-refresh.
+- Generate a QR code and ready-made import links for sing-box, Clash, Hiddify
+  and v2rayNG.
+- Lint subscriptions for `allowInsecure`, missing TLS, weak Shadowsocks ciphers
+  and plain-HTTP subscription URLs.
+- One dependency: [`cryptography`](https://pypi.org/project/cryptography/);
+  [`qrcode`](https://pypi.org/project/qrcode/) is used for the terminal QR.
 
 ### Install
 
@@ -74,14 +82,17 @@ python happ_decrypt.py --self-test
 ### Menu
 
 Press `happ-decrypt.cmd` (or `python happ_decrypt.py`) and you get a full-screen
-window with two items. Item 1: paste your `happ://…` or
-`v2raytun://…` link and the decrypted URL appears immediately. Item 2 re-hosts
-a subscription for your other devices.
+window with five items:
+
+1. Decrypt a link — paste `happ://...` or `v2raytun://...` and get the URL.
+2. Device limit helper — re-host a single subscription with a pinned HWID.
+3. Subscriptions — merge, refresh, diff and serve several providers.
+4. Share — QR code and import links for the local subscription URL.
+5. Security check — flag risky nodes and subscription URLs.
 
 | Key | Action |
 |-----|--------|
-| 1 | Paste an encrypted link and decrypt it |
-| 2 | Device limit helper (re-host the subscription) |
+| 1–5 | Open an item |
 | ↑/↓ + Enter | Select an item |
 | L | Change language |
 | Q | Quit |
@@ -120,6 +131,44 @@ of them look like a single device.
 What it cannot do: create real capacity. The nodes still connect from every
 device, so limits on simultaneous connections or distinct IPs are enforced on
 the provider side and cannot be bypassed locally.
+
+### Subscription manager (item 3)
+
+Store any number of provider subscriptions in `~/.happ_decrypt.json`:
+
+- **Add** — name, URL and optional HWID; the subscription is fetched once to
+  validate it.
+- **Remove** — pick by number.
+- **List** — provider, host and cached node count.
+- **Refresh** — fetches all, drops duplicate nodes (same host/port/key), renames
+  the rest as `[Provider] 01`, and prints what changed since the last refresh.
+- **Serve** — starts a local HTTP server with the merged list and refreshes it
+  every N hours (default 6) while it runs.
+
+The merged list is cached in `~/.happ_decrypt_cache.json`, so a temporary
+provider outage does not wipe the last good version, and the diff shows added
+and removed nodes after each refresh.
+
+### Share (item 4)
+
+Paste a subscription URL (or press Enter to reuse the last served URL) and get:
+
+- a QR code rendered in the terminal;
+- `sing-box://`, `clash://`, `hiddify://` and `v2rayng://` import links.
+
+The QR uses the optional `qrcode` package; the import links work without it.
+
+### Security check (item 5)
+
+Accepts a subscription URL, a `happ://` link or a single node. It reports nodes
+with:
+
+- `allowInsecure` / `insecure` / `skip-cert-verify`;
+- missing TLS for `vless`, `vmess` and `trojan`;
+- weak Shadowsocks ciphers (`rc4-md5`, `*-cfb`, `chacha20`, …);
+- a plain `http://` subscription URL.
+
+Full node URIs are not printed, so the report is safe to screenshot.
 
 ### Two layers of "encrypted subscription"
 
@@ -166,10 +215,16 @@ payload
 ```
 happ_decrypt.py      the whole tool (logic, keys, test vectors)
 happ-decrypt.cmd     optional Windows launcher (absolute path, no PATH issues)
-requirements.txt     cryptography
+requirements.txt     cryptography, qrcode
 README.md
 LICENSE
 ```
+
+Runtime files (created automatically):
+
+- `~/.happ_decrypt.json` — language, HWID, saved subscriptions;
+- `~/.happ_decrypt_cache.json` — merged subscription cache and last diff;
+- `subscription.txt` — node list written by the device helper.
 
 ### Self-test
 
@@ -219,7 +274,7 @@ sing-box, v2rayN, NekoBox и другие клиенты.
 python -m pip install -r requirements.txt
 ```
 
-Нужен Python 3.9+. Единственная зависимость — `cryptography`.
+Нужен Python 3.9+. Зависимости — `cryptography` и `qrcode` (для QR в терминале).
 
 ### Запуск
 
@@ -252,14 +307,17 @@ python happ_decrypt.py --self-test
 ### Меню
 
 Запусти `happ-decrypt.cmd` (или `python happ_decrypt.py`) — откроется
-полноэкранное окно с двумя пунктами. Пункт 1: вставь ссылку `happ://...` или
-`v2raytun://...` — расшифрованный URL появится сразу. Пункт 2 раздаёт подписку
-остальным твоим устройствам.
+полноэкранное окно с пятью пунктами:
+
+1. Расшифровать ссылку — вставь `happ://...` или `v2raytun://...`.
+2. Лимит устройств — локальная раздача одной подписки с закреплённым HWID.
+3. Подписки — объединение, обновление, diff и раздача нескольких провайдеров.
+4. Поделиться — QR-код и ссылки импорта для локального URL.
+5. Проверка безопасности — подозрительные узлы и URL подписки.
 
 | Клавиша | Действие |
 |---------|----------|
-| 1 | Вставить зашифрованную ссылку и расшифровать её |
-| 2 | Обход лимита устройств (локальная раздача подписки) |
+| 1–5 | Открыть пункт |
 | ↑/↓ + Enter | Выбрать пункт |
 | L | Сменить язык |
 | Q | Выход |
@@ -284,6 +342,41 @@ URL, провайдер не видит их запросов — только �
 подключениям или по разным IP проверяются на стороне провайдера и локально не
 обходятся.
 
+### Менеджер подписок (пункт 3)
+
+Список провайдеров хранится в `~/.happ_decrypt.json`:
+
+- **Добавить** — имя, URL и при желании HWID; подписка сразу проверяется.
+- **Удалить** — по номеру.
+- **Список** — провайдер, хост и число узлов в кэше.
+- **Обновить** — скачивает все, убирает дубликаты (тот же host/port/ключ),
+  переименовывает остальные в `[Провайдер] 01` и показывает, что изменилось.
+- **Раздать** — поднимает локальный HTTP-сервер с объединённым списком и
+  обновляет его каждые N часов (по умолчанию 6).
+
+Объединённый список кэшируется в `~/.happ_decrypt_cache.json`, поэтому
+временная недоступность провайдера не затирает последнюю рабочую версию.
+
+### Поделиться (пункт 4)
+
+Вставь URL подписки (или нажми Enter, чтобы взять последний разданный) и получи:
+
+- QR-код прямо в терминале;
+- ссылки импорта `sing-box://`, `clash://`, `hiddify://`, `v2rayng://`.
+
+QR использует пакет `qrcode`; ссылки импорта работают и без него.
+
+### Проверка безопасности (пункт 5)
+
+Принимает URL подписки, ссылку `happ://` или один узел. Показывает узлы с:
+
+- `allowInsecure` / `insecure` / `skip-cert-verify`;
+- отсутствием TLS для `vless`, `vmess`, `trojan`;
+- слабыми шифрами Shadowsocks (`rc4-md5`, `*-cfb`, `chacha20`, …);
+- подпиской по обычному `http://`.
+
+Полные URI не печатаются, так что отчёт можно спокойно скриншотить.
+
 ### Два уровня шифрования
 
 1. **Deep-link** — вся ссылка упакована в `happ://crypt...` (пять поколений,
@@ -303,7 +396,7 @@ URL, провайдер не видит их запросов — только �
 ```
 happ_decrypt.py      весь инструмент (логика, ключи, тест-векторы)
 happ-decrypt.cmd     запуск в Windows (абсолютный путь)
-requirements.txt     cryptography
+requirements.txt     cryptography, qrcode
 README.md
 LICENSE
 ```
@@ -333,7 +426,7 @@ MIT — см. `LICENSE`.
 python -m pip install -r requirements.txt
 ```
 
-需要 Python 3.9+，唯一依赖是 `cryptography`。
+需要 Python 3.9+,依赖 `cryptography` 和 `qrcode`(终端二维码)。
 
 ### 运行
 
@@ -364,14 +457,18 @@ python happ_decrypt.py --self-test
 
 ### 菜单
 
-运行 `happ-decrypt.cmd`(或 `python happ_decrypt.py`),会打开一个有两个选项的
-全屏窗口。第 1 项:粘贴 `happ://...` 或 `v2raytun://...` 链接,立即显示解密后的
-URL。第 2 项把订阅转发给其他设备。
+运行 `happ-decrypt.cmd`(或 `python happ_decrypt.py`),会打开一个有五个选项的
+全屏窗口:
+
+1. 解密链接 — 粘贴 `happ://...` 或 `v2raytun://...`。
+2. 设备限制助手 — 用固定 HWID 本地转发单个订阅。
+3. 订阅管理 — 合并、刷新、差异、转发多个服务商。
+4. 分享 — 本地 URL 的二维码和导入链接。
+5. 安全检查 — 有风险的节点和订阅 URL。
 
 | 按键 | 功能 |
 |------|------|
-| 1 | 粘贴加密链接并解密 |
-| 2 | 设备限制助手(本地转发订阅) |
+| 1–5 | 打开项目 |
 | ↑/↓ + Enter | 选择项目 |
 | L | 切换语言 |
 | Q | 退出 |
@@ -390,6 +487,41 @@ URL。第 2 项把订阅转发给其他设备。
 
 它做不到的:增加真实容量。节点仍然从每台设备直接连接,所以并发连接数或
 不同 IP 的限制由服务商侧执行,无法在本地绕过。
+
+### 订阅管理(第 3 项)
+
+服务商列表保存在 `~/.happ_decrypt.json`:
+
+- **添加** — 名称、URL 和可选的 HWID;会先拉取一次验证。
+- **删除** — 按编号。
+- **列表** — 服务商、主机和缓存的节点数。
+- **刷新** — 拉取全部,去掉重复节点(相同 host/port/密钥),其余重命名为
+  `[服务商] 01`,并显示自上次刷新以来的变化。
+- **转发** — 启动本地 HTTP 服务器提供合并后的列表,并每 N 小时自动刷新
+  (默认 6)。
+
+合并结果缓存到 `~/.happ_decrypt_cache.json`,服务商暂时不可用也不会覆盖
+上一次可用的版本。
+
+### 分享(第 4 项)
+
+粘贴订阅 URL(或按 Enter 使用上次转发的 URL),即可得到:
+
+- 终端里的二维码;
+- `sing-box://`、`clash://`、`hiddify://`、`v2rayng://` 导入链接。
+
+二维码需要 `qrcode` 包;导入链接不需要它。
+
+### 安全检查(第 5 项)
+
+接受订阅 URL、`happ://` 链接或单个节点,标出:
+
+- `allowInsecure` / `insecure` / `skip-cert-verify`;
+- `vless`、`vmess`、`trojan` 缺少 TLS;
+- 弱 Shadowsocks 加密(`rc4-md5`、`*-cfb`、`chacha20` 等);
+- 使用普通 `http://` 的订阅地址。
+
+完整 URI 不会打印,报告可以直接截图。
 
 ### 两层加密
 
@@ -410,7 +542,7 @@ URL。第 2 项把订阅转发给其他设备。
 ```
 happ_decrypt.py      全部功能（逻辑、密钥、测试向量）
 happ-decrypt.cmd     Windows 启动器（绝对路径）
-requirements.txt     cryptography
+requirements.txt     cryptography, qrcode
 README.md
 LICENSE
 ```

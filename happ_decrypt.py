@@ -19,11 +19,15 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
+import hashlib
 import json
 import os
 import secrets
 import shutil
 import sys
+import threading
+import time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -196,7 +200,7 @@ AES_GCM_KEYS = {
 }
 
 APP_NAME = "HappDecrypt"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 AES_GCM_IV = b"kkkkkkkkkkkk"
 
 HAPP_PREFIXES = (
@@ -808,6 +812,40 @@ STRINGS: dict[str, dict[str, str]] = {
             "subscription. It helps only if the provider counts devices by HWID; "
             "connection or IP limits cannot be bypassed locally."
         ),
+        "m_subs": "Subscriptions (merge, refresh, diff, serve)",
+        "m_share": "Share: QR code and import links",
+        "m_security": "Security check",
+        "subs_sub": "Add, remove, refresh or serve several subscriptions",
+        "s_add": "Add a subscription",
+        "s_remove": "Remove a subscription",
+        "s_list": "List subscriptions",
+        "s_refresh": "Refresh all and show changes",
+        "s_serve": "Serve the merged subscription",
+        "s_back": "Back",
+        "sub_name": "Subscription name (used as a node prefix): ",
+        "sub_bad_url": "Could not read that subscription: {err}",
+        "sub_added": "Added: {name} ({count} nodes)",
+        "sub_none": "No subscriptions yet.",
+        "sub_index": "Number to remove (Enter to cancel): ",
+        "sub_removed": "Removed: {name}",
+        "sub_bad_index": "No such number.",
+        "sub_cached": "{count} nodes cached",
+        "refresh_working": "Refreshing all subscriptions...",
+        "refresh_provider": "{name}: {count} nodes",
+        "refresh_provider_err": "{name}: error — {err}",
+        "refresh_total": "Total: {count} nodes",
+        "refresh_first": "First refresh — baseline saved.",
+        "refresh_diff": "Added: {added}, removed: {removed}",
+        "serve_interval": "Auto-refresh interval in hours [6]: ",
+        "serve_empty": "Nothing cached yet; refreshing first.",
+        "share_prompt": "URL to turn into a QR code and import links",
+        "share_none": "No URL. Start the local server first or paste one.",
+        "share_qr_missing": "Install the qrcode package for a terminal QR: pip install qrcode",
+        "share_links": "Import links:",
+        "lint_prompt": "Subscription URL, happ:// link or a single node: ",
+        "lint_none": "No obvious issues found.",
+        "lint_summary": "{count} node(s), {issues} with findings:",
+        "lint_http": "The subscription URL uses plain HTTP.",
         "prompt_choice": "Select an item: ",
         "prompt_link": "Paste a happ:// or v2raytun:// link: ",
         "prompt_file": "Path to a file (one link per line): ",
@@ -888,6 +926,40 @@ STRINGS: dict[str, dict[str, str]] = {
             "Помогает, только если он считает устройства по HWID; лимит по "
             "подключениям или IP локально не обойти."
         ),
+        "m_subs": "Подписки (объединение, обновление, diff, раздача)",
+        "m_share": "Поделиться: QR-код и ссылки импорта",
+        "m_security": "Проверка безопасности",
+        "subs_sub": "Добавить, удалить, обновить или раздать несколько подписок",
+        "s_add": "Добавить подписку",
+        "s_remove": "Удалить подписку",
+        "s_list": "Список подписок",
+        "s_refresh": "Обновить все и показать изменения",
+        "s_serve": "Раздать объединённую подписку",
+        "s_back": "Назад",
+        "sub_name": "Название подписки (пойдёт в префикс узлов): ",
+        "sub_bad_url": "Не удалось прочитать подписку: {err}",
+        "sub_added": "Добавлено: {name} ({count} узлов)",
+        "sub_none": "Подписок пока нет.",
+        "sub_index": "Номер для удаления (Enter — отмена): ",
+        "sub_removed": "Удалено: {name}",
+        "sub_bad_index": "Такого номера нет.",
+        "sub_cached": "в кэше {count} узлов",
+        "refresh_working": "Обновляю все подписки...",
+        "refresh_provider": "{name}: {count} узлов",
+        "refresh_provider_err": "{name}: ошибка — {err}",
+        "refresh_total": "Всего: {count} узлов",
+        "refresh_first": "Первое обновление — базовая версия сохранена.",
+        "refresh_diff": "Добавлено: {added}, удалено: {removed}",
+        "serve_interval": "Интервал автообновления в часах [6]: ",
+        "serve_empty": "Кэша ещё нет; сначала обновляю.",
+        "share_prompt": "URL для QR-кода и ссылок импорта",
+        "share_none": "Нет URL. Сначала запусти локальный сервер или вставь ссылку.",
+        "share_qr_missing": "Для QR в терминале установи пакет qrcode: pip install qrcode",
+        "share_links": "Ссылки импорта:",
+        "lint_prompt": "URL подписки, ссылка happ:// или один узел: ",
+        "lint_none": "Явных проблем не найдено.",
+        "lint_summary": "Узлов: {count}, с замечаниями: {issues}",
+        "lint_http": "URL подписки использует обычный HTTP.",
         "prompt_choice": "Выберите пункт: ",
         "prompt_link": "Вставьте ссылку happ:// или v2raytun://: ",
         "prompt_file": "Путь к файлу (одна ссылка в строке): ",
@@ -967,6 +1039,40 @@ STRINGS: dict[str, dict[str, str]] = {
             "本地转发后,其他设备获取订阅时服务商看不到新设备。仅当服务商按 HWID "
             "统计设备时有效;连接数或 IP 限制无法本地绕过。"
         ),
+        "m_subs": "订阅管理(合并、刷新、差异、转发)",
+        "m_share": "分享:二维码和导入链接",
+        "m_security": "安全检查",
+        "subs_sub": "添加、删除、刷新或转发多个订阅",
+        "s_add": "添加订阅",
+        "s_remove": "删除订阅",
+        "s_list": "订阅列表",
+        "s_refresh": "刷新全部并显示变化",
+        "s_serve": "转发合并后的订阅",
+        "s_back": "返回",
+        "sub_name": "订阅名称(用作节点前缀): ",
+        "sub_bad_url": "无法读取订阅:{err}",
+        "sub_added": "已添加:{name}({count} 个节点)",
+        "sub_none": "还没有订阅。",
+        "sub_index": "要删除的编号(回车取消): ",
+        "sub_removed": "已删除:{name}",
+        "sub_bad_index": "没有这个编号。",
+        "sub_cached": "已缓存 {count} 个节点",
+        "refresh_working": "正在刷新所有订阅...",
+        "refresh_provider": "{name}:{count} 个节点",
+        "refresh_provider_err": "{name}:错误 — {err}",
+        "refresh_total": "总计:{count} 个节点",
+        "refresh_first": "首次刷新 — 已保存基准。",
+        "refresh_diff": "新增:{added},删除:{removed}",
+        "serve_interval": "自动刷新间隔(小时)[6]: ",
+        "serve_empty": "还没有缓存;先刷新。",
+        "share_prompt": "要生成二维码和导入链接的 URL",
+        "share_none": "没有 URL。请先启动本地服务器或粘贴链接。",
+        "share_qr_missing": "终端二维码需要 qrcode 包: pip install qrcode",
+        "share_links": "导入链接:",
+        "lint_prompt": "订阅 URL、happ:// 链接或单个节点: ",
+        "lint_none": "未发现明显问题。",
+        "lint_summary": "节点 {count} 个,有问题的 {issues} 个:",
+        "lint_http": "订阅 URL 使用的是普通 HTTP。",
         "prompt_choice": "请选择：",
         "prompt_link": "粘贴 happ:// 或 v2raytun:// 链接：",
         "prompt_file": "文件路径（每行一条链接）：",
@@ -1447,7 +1553,7 @@ def subscription_entries(text: str) -> list[str]:
     return [
         line.strip()
         for line in body.splitlines()
-        if line.strip() and not line.strip().startswith("#")
+        if "://" in line and not line.strip().startswith("#")
     ]
 
 
@@ -1477,19 +1583,25 @@ def find_free_port(start: int = 8080) -> int:
     return 0
 
 
-def build_subscription_server(text: str, token: str, port: int):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class SubscriptionPayload:
+    """Mutable body shared with the HTTP handler, so refresh can swap it."""
 
-    payload = text.encode("utf-8")
+    def __init__(self, text: str):
+        self.text = text
+
+
+def build_subscription_server(payload: SubscriptionPayload, token: str, port: int):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             if self.path.strip("/") == token:
+                data = payload.text.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(payload)
+                self.wfile.write(data)
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -1507,10 +1619,12 @@ def serve_subscription(text: str, t: Translator, term: Terminal) -> None:
         print(palette.err("  " + t("error") + " no free port"))
         return
     token = secrets.token_hex(4)
-    server = build_subscription_server(text, token, port)
+    payload = SubscriptionPayload(text)
+    server = build_subscription_server(payload, token, port)
+    url = f"http://{local_ip()}:{port}/{token}"
     print()
     print(palette.ok("  " + t("dev_serving")))
-    print("  " + f"http://{local_ip()}:{port}/{token}")
+    print("  " + url)
     print(palette.dim("  " + t("dev_serving_hint")))
     try:
         server.serve_forever()
@@ -1565,7 +1679,13 @@ def interactive_menu(lang: str, term: Terminal) -> None:
     while True:
         t = Translator(lang)
         result = Menu(term).run(
-            [t("m_decrypt"), t("m_devices")],
+            [
+                t("m_decrypt"),
+                t("m_devices"),
+                t("m_subs"),
+                t("m_share"),
+                t("m_security"),
+            ],
             f"{APP_NAME} {APP_VERSION}",
             t("tagline"),
             t("menu_footer"),
@@ -1582,8 +1702,518 @@ def interactive_menu(lang: str, term: Terminal) -> None:
             continue
         if result == 0:
             action_decrypt(t, term)
-        else:
+        elif result == 1:
             action_devices(t, term)
+        elif result == 2:
+            action_subscriptions(t, term)
+        elif result == 3:
+            action_share(t, term)
+        else:
+            action_security(t, term)
+
+
+# ---------------------------------------------------------------------------
+# Subscriptions: merge, refresh, diff, serve
+# ---------------------------------------------------------------------------
+
+CACHE_PATH = Path.home() / ".happ_decrypt_cache.json"
+WEAK_SS_CIPHERS = {
+    "rc4", "rc4-md5", "table", "des-cfb", "bf-cfb",
+    "aes-128-cfb", "aes-192-cfb", "aes-256-cfb",
+    "camellia-128-cfb", "camellia-192-cfb", "camellia-256-cfb",
+    "chacha20", "salsa20",
+}
+
+
+def load_cache() -> dict:
+    try:
+        data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_cache(cache: dict) -> None:
+    try:
+        CACHE_PATH.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def load_subscriptions() -> list[dict]:
+    subs = load_config().get("subscriptions", [])
+    if not isinstance(subs, list):
+        return []
+    return [s for s in subs if isinstance(s, dict) and s.get("url")]
+
+
+def save_subscriptions(subs: list[dict]) -> None:
+    config = load_config()
+    config["subscriptions"] = subs
+    save_config(config)
+
+
+def fetch_entries(url: str, hwid: Optional[str] = None) -> tuple[list[str], str]:
+    text, _ = fetch_subscription(url, hwid=hwid, user_agent="happ")
+    entries = subscription_entries(text)
+    if not entries and text.strip():
+        raise HappError("unsupported subscription format (JSON/YAML?)")
+    return entries, text
+
+
+def entry_key(uri: str) -> str:
+    """Canonical identity used to deduplicate nodes across providers."""
+    if uri.lower().startswith("vmess://"):
+        try:
+            data = json.loads(b64_decode_flexible(uri[8:]).decode("utf-8", "replace"))
+            fields = [str(data.get(k, "")) for k in
+                      ("add", "port", "id", "net", "tls", "path", "host", "sni", "type")]
+            return "vmess|" + "|".join(fields)
+        except Exception:  # noqa: BLE001
+            return uri
+    try:
+        parts = urllib.parse.urlsplit(uri)
+    except Exception:  # noqa: BLE001
+        return uri
+    query = urllib.parse.parse_qs(parts.query)
+    keep = ("type", "security", "sni", "host", "path", "serviceName",
+            "pbk", "sid", "flow", "alpn")
+    extra = "&".join(f"{key}={query[key][0]}" for key in keep if key in query)
+    return f"{parts.scheme}|{parts.hostname}|{parts.port}|{parts.username or ''}|{extra}"
+
+
+def rename_entry(uri: str, provider: str, index: int) -> str:
+    label = f"[{provider}] {index:02d}"
+    if uri.lower().startswith("vmess://"):
+        try:
+            data = json.loads(b64_decode_flexible(uri[8:]).decode("utf-8", "replace"))
+            old = str(data.get("ps", "")).strip()
+            data["ps"] = f"{label} {old}".strip()
+            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            return "vmess://" + base64.b64encode(raw).decode("ascii")
+        except Exception:  # noqa: BLE001
+            pass
+    base, _, fragment = uri.partition("#")
+    old = urllib.parse.unquote(fragment).strip()
+    return base + "#" + urllib.parse.quote(f"{label} {old}".strip(), safe="")
+
+
+def refresh_subscriptions() -> dict:
+    subscriptions = load_subscriptions()
+    cache = load_cache()
+    old_hashes = set(cache.get("hashes", []))
+    old_labels = cache.get("labels", {})
+    if not isinstance(old_labels, dict):
+        old_labels = {}
+
+    merged: list[str] = []
+    hashes: list[str] = []
+    labels: dict[str, str] = {}
+    seen: set[str] = set()
+    status: list[dict] = []
+
+    for subscription in subscriptions:
+        name = (subscription.get("name") or "").strip()
+        if not name:
+            name = urllib.parse.urlsplit(subscription["url"]).hostname or "subscription"
+        try:
+            entries, _ = fetch_entries(
+                subscription["url"],
+                subscription.get("hwid") or get_or_create_hwid(),
+            )
+            count = 0
+            for entry in entries:
+                key = entry_key(entry)
+                if key in seen:
+                    continue
+                seen.add(key)
+                count += 1
+                merged.append(rename_entry(entry, name, count))
+                digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+                hashes.append(digest)
+                labels[digest] = f"[{name}] {count:02d}"
+            status.append({"name": name, "count": count, "error": None})
+        except Exception as exc:  # noqa: BLE001
+            status.append({"name": name, "count": 0, "error": str(exc)})
+
+    new_hashes = set(hashes)
+    added = [labels[h] for h in new_hashes - old_hashes if h in labels]
+    removed = [old_labels[h] for h in old_hashes - new_hashes if h in old_labels]
+
+    cache = {
+        "updated": datetime.datetime.now().isoformat(timespec="seconds"),
+        "merged": ("\n".join(merged) + "\n") if merged else "",
+        "hashes": hashes,
+        "labels": labels,
+        "status": status,
+    }
+    save_cache(cache)
+    return {
+        "status": status,
+        "added": added,
+        "removed": removed,
+        "count": len(merged),
+        "first": not old_hashes,
+    }
+
+
+def deep_links(url: str, name: str = "HappDecrypt") -> list[tuple[str, str]]:
+    encoded = urllib.parse.quote(url, safe="")
+    label = urllib.parse.quote(name, safe="")
+    return [
+        ("sing-box", f"sing-box://import-remote-profile?url={encoded}&name={label}"),
+        ("Clash", f"clash://install-config?url={encoded}&name={label}"),
+        ("Hiddify", f"hiddify://import/{url}#{label}"),
+        ("v2rayNG", f"v2rayng://install-config?url={encoded}&name={label}"),
+    ]
+
+
+def render_qr(text: str) -> bool:
+    try:
+        import io
+
+        import qrcode
+    except ImportError:
+        return False
+    qr = qrcode.QRCode(border=1)
+    qr.add_data(text)
+    qr.make(fit=True)
+    buffer = io.StringIO()
+    qr.print_ascii(out=buffer, invert=True)
+    for line in buffer.getvalue().rstrip("\n").splitlines():
+        print("  " + line)
+    return True
+
+
+def show_share(url: str, t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    print("  " + url)
+    print()
+    if not render_qr(url):
+        print(palette.dim("  " + t("share_qr_missing")))
+    print()
+    print(palette.accent("  " + t("share_links")))
+    for label, link in deep_links(url):
+        print(f"  {label:<8} {link}")
+
+
+def serve_merged(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    cache = load_cache()
+    if not cache.get("merged"):
+        print(palette.dim("  " + t("serve_empty")))
+        refresh_subscriptions()
+        cache = load_cache()
+    if not cache.get("merged"):
+        print(palette.err("  " + t("sub_none")))
+        term.pause(t)
+        return
+
+    raw = input(t("serve_interval")).strip()
+    try:
+        hours = float(raw) if raw else 6.0
+    except ValueError:
+        hours = 6.0
+    hours = max(0.05, hours)
+
+    port = find_free_port()
+    if not port:
+        print(palette.err("  " + t("error") + " no free port"))
+        term.pause(t)
+        return
+    token = secrets.token_hex(4)
+    payload = SubscriptionPayload(cache["merged"])
+    server = build_subscription_server(payload, token, port)
+    url = f"http://{local_ip()}:{port}/{token}"
+    config = load_config()
+    config["last_serve"] = url
+    save_config(config)
+
+    stop = threading.Event()
+
+    def refresher() -> None:
+        while not stop.wait(hours * 3600):
+            try:
+                refresh_subscriptions()
+                latest = load_cache().get("merged", "")
+                if latest:
+                    payload.text = latest
+            except Exception:  # noqa: BLE001
+                pass
+
+    threading.Thread(target=refresher, daemon=True).start()
+
+    print()
+    print(palette.ok("  " + t("dev_serving")))
+    show_share(url, t, term)
+    print(palette.dim("  " + t("dev_serving_hint")))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        server.server_close()
+    print()
+    print(palette.dim("  " + t("dev_stopped")))
+
+
+def _subscription_host(url: str) -> str:
+    try:
+        return urllib.parse.urlsplit(url).hostname or url
+    except Exception:  # noqa: BLE001
+        return url
+
+
+def _add_subscription(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("s_add"))
+    name = input(t("sub_name")).strip()
+    url = input(t("prompt_url")).strip()
+    if not url:
+        print(palette.warn("  " + t("cancelled")))
+        term.pause(t)
+        return
+    hwid = input(t("dev_hwid_prompt")).strip() or get_or_create_hwid()
+    if not name:
+        name = _subscription_host(url)
+    try:
+        entries, _ = fetch_entries(url, hwid)
+    except Exception as exc:  # noqa: BLE001
+        print(palette.err("  " + t("sub_bad_url", err=str(exc))))
+        term.pause(t)
+        return
+    subscriptions = load_subscriptions()
+    subscriptions.append({"name": name, "url": url, "hwid": hwid})
+    save_subscriptions(subscriptions)
+    print(palette.ok("  " + t("sub_added", name=name, count=len(entries))))
+    term.pause(t)
+
+
+def _remove_subscription(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("s_remove"))
+    subscriptions = load_subscriptions()
+    if not subscriptions:
+        print(palette.warn("  " + t("sub_none")))
+        term.pause(t)
+        return
+    for index, subscription in enumerate(subscriptions, 1):
+        print(f"  {index}. {subscription.get('name')} — {_subscription_host(subscription['url'])}")
+    raw = input(t("sub_index")).strip()
+    if not raw:
+        print(palette.warn("  " + t("cancelled")))
+        term.pause(t)
+        return
+    if not raw.isdigit() or not 1 <= int(raw) <= len(subscriptions):
+        print(palette.warn("  " + t("sub_bad_index")))
+        term.pause(t)
+        return
+    removed = subscriptions.pop(int(raw) - 1)
+    save_subscriptions(subscriptions)
+    print(palette.ok("  " + t("sub_removed", name=removed.get("name", ""))))
+    term.pause(t)
+
+
+def _list_subscriptions(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("s_list"))
+    subscriptions = load_subscriptions()
+    if not subscriptions:
+        print(palette.warn("  " + t("sub_none")))
+        term.pause(t)
+        return
+    cache = load_cache()
+    status = {
+        item.get("name"): item for item in cache.get("status", [])
+        if isinstance(item, dict)
+    }
+    for index, subscription in enumerate(subscriptions, 1):
+        name = subscription.get("name", "")
+        host = _subscription_host(subscription["url"])
+        count = status.get(name, {}).get("count", 0)
+        error = status.get(name, {}).get("error")
+        if error:
+            print(palette.err(f"  {index}. {name} — {host} — {error}"))
+        else:
+            print(f"  {index}. {name} — {host} — {t('sub_cached', count=count)}")
+    term.pause(t)
+
+
+def _refresh_subscriptions(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("s_refresh"))
+    if not load_subscriptions():
+        print(palette.warn("  " + t("sub_none")))
+        term.pause(t)
+        return
+    print(palette.dim("  " + t("refresh_working")))
+    result = refresh_subscriptions()
+    print()
+    for item in result["status"]:
+        if item["error"]:
+            print(palette.err("  " + t("refresh_provider_err", name=item["name"], err=item["error"])))
+        else:
+            print("  " + t("refresh_provider", name=item["name"], count=item["count"]))
+    print()
+    if result["count"] == 0:
+        print(palette.warn("  " + t("sub_none")))
+    else:
+        print(palette.ok("  " + t("refresh_total", count=result["count"])))
+    if result["first"]:
+        print(palette.dim("  " + t("refresh_first")))
+    else:
+        print("  " + t("refresh_diff", added=len(result["added"]), removed=len(result["removed"])))
+        for label in result["added"][:10]:
+            print(palette.ok("  + " + label))
+        for label in result["removed"][:10]:
+            print(palette.warn("  - " + label))
+    term.pause(t)
+
+
+def action_subscriptions(t: Translator, term: Terminal) -> None:
+    while True:
+        items = [
+            t("s_add"), t("s_remove"), t("s_list"),
+            t("s_refresh"), t("s_serve"), t("s_back"),
+        ]
+        index = Menu(term).run(items, t("m_subs"), t("subs_sub"), t("menu_footer"))
+        if index is None or index == 5:
+            return
+        if index == 0:
+            _add_subscription(t, term)
+        elif index == 1:
+            _remove_subscription(t, term)
+        elif index == 2:
+            _list_subscriptions(t, term)
+        elif index == 3:
+            _refresh_subscriptions(t, term)
+        else:
+            serve_merged(t, term)
+
+
+def action_share(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_share"))
+    last = load_config().get("last_serve", "")
+    hint = f" [{last}]" if last else ""
+    url = input(t("share_prompt") + hint + ": ").strip()
+    if not url:
+        url = last
+    if not url:
+        print(palette.warn("  " + t("share_none")))
+        term.pause(t)
+        return
+    show_share(url, t, term)
+    term.pause(t)
+
+
+# ---------------------------------------------------------------------------
+# Security check
+# ---------------------------------------------------------------------------
+
+def _ss_method(uri: str) -> str:
+    body = uri[5:].split("#", 1)[0]
+    user = body.rsplit("@", 1)[0] if "@" in body else body.split("?", 1)[0]
+    try:
+        decoded = b64_decode_flexible(user).decode("utf-8", "replace")
+        return decoded.split(":", 1)[0]
+    except Exception:  # noqa: BLE001
+        return urllib.parse.unquote(user).split(":", 1)[0]
+
+
+def host_of(uri: str) -> str:
+    if uri.lower().startswith("vmess://"):
+        try:
+            data = json.loads(b64_decode_flexible(uri[8:]).decode("utf-8", "replace"))
+            return f"{data.get('add', '?')}:{data.get('port', '?')}"
+        except Exception:  # noqa: BLE001
+            return "invalid vmess"
+    try:
+        parts = urllib.parse.urlsplit(uri)
+        return f"{parts.hostname or '?'}:{parts.port or '?'}"
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def lint_entry(uri: str) -> list[str]:
+    issues: list[str] = []
+    scheme = uri.split("://", 1)[0].lower()
+    if scheme == "vmess":
+        try:
+            data = json.loads(b64_decode_flexible(uri[8:]).decode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001
+            return ["invalid vmess payload"]
+        tls = str(data.get("tls", "")).lower()
+        if tls not in ("tls", "reality"):
+            issues.append("no TLS")
+        if str(data.get("allowInsecure", "")).lower() in ("1", "true", "yes"):
+            issues.append("allowInsecure")
+        if str(data.get("scy", "")).lower() == "none":
+            issues.append("encryption=none")
+        return issues
+
+    try:
+        parts = urllib.parse.urlsplit(uri)
+        query = urllib.parse.parse_qs(parts.query)
+    except Exception:  # noqa: BLE001
+        return ["unparseable link"]
+
+    security = (query.get("security", [""])[0] or "").lower()
+    if scheme == "vless" and security not in ("tls", "reality"):
+        issues.append("no TLS")
+    if scheme == "trojan" and security == "none":
+        issues.append("TLS disabled")
+    for name in ("allowInsecure", "insecure", "skip-cert-verify"):
+        values = query.get(name, [])
+        if values and values[0].lower() in ("1", "true", "yes"):
+            issues.append(name)
+    if scheme == "ss":
+        method = _ss_method(uri).lower()
+        if method in WEAK_SS_CIPHERS:
+            issues.append(f"weak cipher: {method}")
+    return issues
+
+
+def entries_for(source: str) -> tuple[list[str], Optional[str]]:
+    if source.startswith(("http://", "https://", "happ://", "v2raytun://")):
+        text, _ = fetch_subscription(source, hwid=get_or_create_hwid(), user_agent="happ")
+        return subscription_entries(text), source
+    if "://" in source:
+        return [source], None
+    raise HappError("unknown input")
+
+
+def action_security(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_security"))
+    source = input(t("lint_prompt")).strip()
+    if not source:
+        print(palette.warn("  " + t("cancelled")))
+        term.pause(t)
+        return
+    try:
+        entries, url = entries_for(source)
+    except Exception as exc:  # noqa: BLE001
+        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.pause(t)
+        return
+
+    rows = [(index, host_of(entry), lint_entry(entry)) for index, entry in enumerate(entries, 1)]
+    flagged = [row for row in rows if row[2]]
+    http_source = bool(url and url.lower().startswith("http://"))
+
+    print("  " + t("lint_summary", count=len(entries), issues=len(flagged)))
+    print()
+    for index, host, issues in rows:
+        if issues:
+            print(palette.warn(f"  {index:>3}  {host:<34} {', '.join(issues)}"))
+    if http_source:
+        print()
+        print(palette.warn("  " + t("lint_http")))
+    if not flagged and not http_source:
+        print(palette.ok("  " + t("lint_none")))
+    term.pause(t)
 
 
 # ---------------------------------------------------------------------------
