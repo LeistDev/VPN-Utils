@@ -74,12 +74,15 @@ python happ_decrypt.py --self-test
 ### Menu
 
 Press `happ-decrypt.cmd` (or `python happ_decrypt.py`) and you get a full-screen
-window with a single item: press **Enter**, paste your `happ://…` or
-`v2raytun://…` link, and the decrypted URL appears immediately.
+window with two items. Item 1: paste your `happ://…` or
+`v2raytun://…` link and the decrypted URL appears immediately. Item 2 re-hosts
+a subscription for your other devices.
 
 | Key | Action |
 |-----|--------|
-| Enter / 1 | Paste an encrypted link and decrypt it |
+| 1 | Paste an encrypted link and decrypt it |
+| 2 | Device limit helper (re-host the subscription) |
+| ↑/↓ + Enter | Select an item |
 | L | Change language |
 | Q | Quit |
 
@@ -102,6 +105,21 @@ use `happ-decrypt.cmd` or pass the absolute path:
 ```bat
 python "%CD%\happ_decrypt.py"
 ```
+
+### Device limit helper
+
+Menu item **2** fetches a subscription with a stable `X-HWID` (generated once and
+stored in `~/.happ_decrypt.json`), saves the node list to `subscription.txt` and
+can serve it to the rest of your LAN at `http://<local-ip>:<port>/<token>`.
+
+What it actually changes: when your other devices import the local URL, the
+provider never sees their subscription requests — only the one made by this
+script with the pinned HWID. So **if the provider counts devices by HWID**, all
+of them look like a single device.
+
+What it cannot do: create real capacity. The nodes still connect from every
+device, so limits on simultaneous connections or distinct IPs are enforced on
+the provider side and cannot be bypassed locally.
 
 ### Two layers of "encrypted subscription"
 
@@ -234,17 +252,37 @@ python happ_decrypt.py --self-test
 ### Меню
 
 Запусти `happ-decrypt.cmd` (или `python happ_decrypt.py`) — откроется
-полноэкранное окно с одним пунктом: нажми **Enter**, вставь ссылку
-`happ://...` или `v2raytun://...`, и расшифрованный URL появится сразу.
+полноэкранное окно с двумя пунктами. Пункт 1: вставь ссылку `happ://...` или
+`v2raytun://...` — расшифрованный URL появится сразу. Пункт 2 раздаёт подписку
+остальным твоим устройствам.
 
 | Клавиша | Действие |
 |---------|----------|
-| Enter / 1 | Вставить зашифрованную ссылку и расшифровать её |
+| 1 | Вставить зашифрованную ссылку и расшифровать её |
+| 2 | Обход лимита устройств (локальная раздача подписки) |
+| ↑/↓ + Enter | Выбрать пункт |
 | L | Сменить язык |
 | Q | Выход |
 
 Выбранный язык сохраняется в `~/.happ_decrypt.json`; флаг `--lang en|ru|zh`
 переопределяет его на один запуск.
+
+### Лимит устройств
+
+Пункт **2** скачивает подписку с постоянным `X-HWID` (генерируется один раз и
+хранится в `~/.happ_decrypt.json`), сохраняет список серверов в
+`subscription.txt` и может раздать его остальной локальной сети по адресу
+`http://<local-ip>:<port>/<token>`.
+
+Что это реально меняет: когда остальные устройства берут подписку по локальному
+URL, провайдер не видит их запросов — только один запрос от скрипта с
+закреплённым HWID. То есть **если провайдер считает устройства по HWID**, все
+они выглядят как одно устройство.
+
+Чего это не делает: не создаёт дополнительную ёмкость. Серверы по-прежнему
+подключаются с каждого устройства, поэтому лимиты по одновременным
+подключениям или по разным IP проверяются на стороне провайдера и локально не
+обходятся.
 
 ### Два уровня шифрования
 
@@ -326,17 +364,32 @@ python happ_decrypt.py --self-test
 
 ### 菜单
 
-运行 `happ-decrypt.cmd`(或 `python happ_decrypt.py`),会打开一个只有一个选项的
-全屏窗口:按 **Enter**,粘贴 `happ://...` 或 `v2raytun://...` 链接,解密后的 URL
-立即显示。
+运行 `happ-decrypt.cmd`(或 `python happ_decrypt.py`),会打开一个有两个选项的
+全屏窗口。第 1 项:粘贴 `happ://...` 或 `v2raytun://...` 链接,立即显示解密后的
+URL。第 2 项把订阅转发给其他设备。
 
 | 按键 | 功能 |
 |------|------|
-| Enter / 1 | 粘贴加密链接并解密 |
+| 1 | 粘贴加密链接并解密 |
+| 2 | 设备限制助手(本地转发订阅) |
+| ↑/↓ + Enter | 选择项目 |
 | L | 切换语言 |
 | Q | 退出 |
 
 语言选择保存在 `~/.happ_decrypt.json`，`--lang en|ru|zh` 可临时覆盖。
+
+### 设备限制助手
+
+菜单第 **2** 项会用固定的 `X-HWID`(首次生成后保存在 `~/.happ_decrypt.json`)
+获取订阅,把节点列表保存到 `subscription.txt`,并可通过
+`http://<local-ip>:<port>/<token>` 分享给局域网内的其他设备。
+
+实际改变的是:其他设备从本地 URL 导入订阅时,服务商看不到它们的订阅请求,
+只会看到脚本这一次带固定 HWID 的请求。因此**如果服务商按 HWID 统计设备**,
+所有设备看起来就是同一台。
+
+它做不到的:增加真实容量。节点仍然从每台设备直接连接,所以并发连接数或
+不同 IP 的限制由服务商侧执行,无法在本地绕过。
 
 ### 两层加密
 

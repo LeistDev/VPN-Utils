@@ -21,6 +21,7 @@ import argparse
 import base64
 import json
 import os
+import secrets
 import shutil
 import sys
 import unicodedata
@@ -195,7 +196,7 @@ AES_GCM_KEYS = {
 }
 
 APP_NAME = "HappDecrypt"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 AES_GCM_IV = b"kkkkkkkkkkkk"
 
 HAPP_PREFIXES = (
@@ -784,7 +785,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Choose interface language",
         "tagline": "Happ / v2RayTun subscription decryptor",
         "menu_title": "Main menu",
-        "menu_footer": "Enter — decrypt   ·   L — language   ·   Q — quit",
+        "menu_footer": "↑/↓ select   ·   Enter open   ·   L language   ·   Q quit",
         "m_decrypt": "Decrypt a link",
         "m_exit": "Exit",
         "m_file": "Decrypt links from a file",
@@ -793,6 +794,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "m_selftest": "Run self-test",
         "m_lang": "Change language",
         "m_help": "Help and supported formats",
+        "m_devices": "Device limit helper (re-host subscription)",
+        "dev_hwid_prompt": "Device ID (X-HWID), Enter to use the saved one: ",
+        "dev_hwid_using": "Using device ID: {hwid}",
+        "dev_nodes": "Nodes in subscription: {count}",
+        "dev_saved": "Saved to {path}",
+        "dev_serve_ask": "Serve it for other devices on the LAN? [y/N]: ",
+        "dev_serving": "Open this URL on your other devices:",
+        "dev_serving_hint": "Ctrl+C to stop the server.",
+        "dev_stopped": "Server stopped.",
+        "dev_note": (
+            "Note: this hides new devices from the provider when they fetch the "
+            "subscription. It helps only if the provider counts devices by HWID; "
+            "connection or IP limits cannot be bypassed locally."
+        ),
         "prompt_choice": "Select an item: ",
         "prompt_link": "Paste a happ:// or v2raytun:// link: ",
         "prompt_file": "Path to a file (one link per line): ",
@@ -850,7 +865,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Выберите язык интерфейса",
         "tagline": "Дешифратор подписок Happ / v2RayTun",
         "menu_title": "Главное меню",
-        "menu_footer": "Enter — расшифровать   ·   L — язык   ·   Q — выход",
+        "menu_footer": "↑/↓ выбор   ·   Enter открыть   ·   L язык   ·   Q выход",
         "m_decrypt": "Расшифровать ссылку",
         "m_exit": "Выход",
         "m_file": "Расшифровать ссылки из файла",
@@ -859,6 +874,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "m_selftest": "Запустить самопроверку",
         "m_lang": "Сменить язык",
         "m_help": "Справка и поддерживаемые форматы",
+        "m_devices": "Обход лимита устройств (локальная раздача)",
+        "dev_hwid_prompt": "ID устройства (X-HWID), Enter — использовать сохранённый: ",
+        "dev_hwid_using": "Используется ID устройства: {hwid}",
+        "dev_nodes": "Серверов в подписке: {count}",
+        "dev_saved": "Сохранено в {path}",
+        "dev_serve_ask": "Раздавать другим устройствам в локальной сети? [y/N]: ",
+        "dev_serving": "Открой этот URL на остальных устройствах:",
+        "dev_serving_hint": "Ctrl+C — остановить сервер.",
+        "dev_stopped": "Сервер остановлен.",
+        "dev_note": (
+            "Провайдер перестаёт видеть новые устройства при получении подписки. "
+            "Помогает, только если он считает устройства по HWID; лимит по "
+            "подключениям или IP локально не обойти."
+        ),
         "prompt_choice": "Выберите пункт: ",
         "prompt_link": "Вставьте ссылку happ:// или v2raytun://: ",
         "prompt_file": "Путь к файлу (одна ссылка в строке): ",
@@ -916,7 +945,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "选择界面语言",
         "tagline": "Happ / v2RayTun 订阅解密器",
         "menu_title": "主菜单",
-        "menu_footer": "Enter 解密   ·   L 语言   ·   Q 退出",
+        "menu_footer": "↑/↓ 选择   ·   Enter 打开   ·   L 语言   ·   Q 退出",
         "m_decrypt": "解密一条链接",
         "m_exit": "退出",
         "m_file": "从文件解密多条链接",
@@ -925,6 +954,19 @@ STRINGS: dict[str, dict[str, str]] = {
         "m_selftest": "运行自检",
         "m_lang": "切换语言",
         "m_help": "帮助和支持的格式",
+        "m_devices": "设备限制助手(本地转发订阅)",
+        "dev_hwid_prompt": "设备 ID(X-HWID),回车使用已保存的: ",
+        "dev_hwid_using": "正在使用设备 ID:{hwid}",
+        "dev_nodes": "订阅中的节点数:{count}",
+        "dev_saved": "已保存到 {path}",
+        "dev_serve_ask": "在局域网内为其他设备提供订阅?[y/N]: ",
+        "dev_serving": "在其他设备上打开此 URL:",
+        "dev_serving_hint": "Ctrl+C 停止服务器。",
+        "dev_stopped": "服务器已停止。",
+        "dev_note": (
+            "本地转发后,其他设备获取订阅时服务商看不到新设备。仅当服务商按 HWID "
+            "统计设备时有效;连接数或 IP 限制无法本地绕过。"
+        ),
         "prompt_choice": "请选择：",
         "prompt_link": "粘贴 happ:// 或 v2raytun:// 链接：",
         "prompt_file": "文件路径（每行一条链接）：",
@@ -1313,20 +1355,41 @@ class Menu:
 # Language selection / persistence
 # ---------------------------------------------------------------------------
 
-def load_saved_language() -> Optional[str]:
+def load_config() -> dict:
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        lang = data.get("lang")
-        return lang if lang in STRINGS else None
+        return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001
-        return None
+        return {}
+
+
+def save_config(config: dict) -> None:
+    try:
+        CONFIG_PATH.write_text(json.dumps(config), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def load_saved_language() -> Optional[str]:
+    lang = load_config().get("lang")
+    return lang if lang in STRINGS else None
 
 
 def save_language(lang: str) -> None:
-    try:
-        CONFIG_PATH.write_text(json.dumps({"lang": lang}), encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        pass
+    config = load_config()
+    config["lang"] = lang
+    save_config(config)
+
+
+def get_or_create_hwid() -> str:
+    """Stable per-install device id, used as X-HWID and remembered on disk."""
+    config = load_config()
+    hwid = config.get("hwid")
+    if not hwid:
+        hwid = secrets.token_hex(8)
+        config["hwid"] = hwid
+        save_config(config)
+    return hwid
 
 
 def choose_language(term: Terminal) -> Optional[str]:
@@ -1371,11 +1434,138 @@ def action_decrypt(t: Translator, term: Terminal) -> None:
     term.pause(t)
 
 
+def subscription_entries(text: str) -> list[str]:
+    """Node lines in a subscription, decoding a base64 body when needed."""
+    body = text.strip()
+    if "://" not in body:
+        try:
+            decoded = b64_decode_flexible(body).decode("utf-8", "replace")
+            if "://" in decoded:
+                body = decoded
+        except Exception:  # noqa: BLE001
+            pass
+    return [
+        line.strip()
+        for line in body.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def local_ip() -> str:
+    import socket
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("8.8.8.8", 80))
+        return probe.getsockname()[0]
+    except Exception:  # noqa: BLE001
+        return "127.0.0.1"
+    finally:
+        probe.close()
+
+
+def find_free_port(start: int = 8080) -> int:
+    import socket
+
+    for port in range(start, start + 50):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("0.0.0.0", port))
+                return port
+            except OSError:
+                continue
+    return 0
+
+
+def build_subscription_server(text: str, token: str, port: int):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    payload = text.encode("utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path.strip("/") == token:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args) -> None:  # noqa: D401
+            pass
+
+    return ThreadingHTTPServer(("0.0.0.0", port), Handler)
+
+
+def serve_subscription(text: str, t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    port = find_free_port()
+    if not port:
+        print(palette.err("  " + t("error") + " no free port"))
+        return
+    token = secrets.token_hex(4)
+    server = build_subscription_server(text, token, port)
+    print()
+    print(palette.ok("  " + t("dev_serving")))
+    print("  " + f"http://{local_ip()}:{port}/{token}")
+    print(palette.dim("  " + t("dev_serving_hint")))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    print()
+    print(palette.dim("  " + t("dev_stopped")))
+
+
+def action_devices(t: Translator, term: Terminal) -> None:
+    palette = term.palette
+    term.header(t("m_devices"))
+    url = input(t("prompt_url")).strip()
+    if not url:
+        print(palette.warn("  " + t("cancelled")))
+        term.pause(t)
+        return
+
+    saved = get_or_create_hwid()
+    entered = input(t("dev_hwid_prompt")).strip()
+    hwid = entered or saved
+
+    print(palette.dim("  " + t("dev_hwid_using", hwid=hwid)))
+    try:
+        text, _ = fetch_subscription(url, hwid=hwid, user_agent="happ")
+    except Exception as exc:  # noqa: BLE001
+        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.pause(t)
+        return
+
+    entries = subscription_entries(text)
+    path = Path.cwd() / "subscription.txt"
+    try:
+        path.write_text(text, encoding="utf-8")
+        print(palette.ok("  " + t("dev_saved", path=str(path))))
+    except Exception as exc:  # noqa: BLE001
+        print(palette.err("  " + t("error") + " " + str(exc)))
+    print("  " + t("dev_nodes", count=len(entries)))
+    print()
+    print(palette.dim("  " + t("dev_note")))
+    print()
+
+    answer = input(t("dev_serve_ask")).strip().lower()
+    if answer in ("y", "yes", "д", "да", "是", "s", "sim"):
+        serve_subscription(text, t, term)
+    term.pause(t)
+
+
 def interactive_menu(lang: str, term: Terminal) -> None:
     while True:
         t = Translator(lang)
         result = Menu(term).run(
-            [t("m_decrypt")],
+            [t("m_decrypt"), t("m_devices")],
             f"{APP_NAME} {APP_VERSION}",
             t("tagline"),
             t("menu_footer"),
@@ -1390,7 +1580,10 @@ def interactive_menu(lang: str, term: Terminal) -> None:
             if chosen:
                 lang = chosen
             continue
-        action_decrypt(t, term)
+        if result == 0:
+            action_decrypt(t, term)
+        else:
+            action_devices(t, term)
 
 
 # ---------------------------------------------------------------------------
