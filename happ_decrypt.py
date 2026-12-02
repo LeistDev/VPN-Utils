@@ -23,6 +23,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -859,6 +860,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ] (optional): ",
         "invalid_choice": "No such item. Enter a number from the menu.",
         "press_enter": "Press Enter to continue...",
+        "input_hint": "Enter \u2014 confirm   \u00b7   Esc \u2014 cancel   \u00b7   Backspace \u2014 delete",
         "bye": "Bye.",
         "result": "Result:",
         "error": "Error:",
@@ -979,6 +981,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ] (необязательно): ",
         "invalid_choice": "Такого пункта нет. Введите номер из меню.",
         "press_enter": "Нажмите Enter, чтобы продолжить...",
+        "input_hint": "Enter \u2014 подтвердить   \u00b7   Esc \u2014 отмена   \u00b7   Backspace \u2014 удалить",
         "bye": "До встречи.",
         "result": "Результат:",
         "error": "Ошибка:",
@@ -1093,6 +1096,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "prompt_ua": "User-Agent [happ]（可选）：",
         "invalid_choice": "没有这个选项，请输入菜单中的数字。",
         "press_enter": "按 Enter 继续...",
+        "input_hint": "Enter \u2014 \u786e\u8ba4   \u00b7   Esc \u2014 \u53d6\u6d88   \u00b7   Backspace \u2014 \u5220\u9664",
         "bye": "再见。",
         "result": "结果：",
         "error": "错误：",
@@ -1155,37 +1159,168 @@ class Translator:
 
 # ---------------------------------------------------------------------------
 # Terminal helpers
+#
+# Colours follow a small semantic theme (brand / accent / ok / warn / err and
+# a few neutrals). Every style degrades gracefully: 24-bit true colour when the
+# terminal advertises it, xterm-256 otherwise, and plain 16-colour ANSI as the
+# last resort, so the interface never looks broken on an old console.
 # ---------------------------------------------------------------------------
 
-class Palette:
-    def __init__(self, enabled: bool):
-        self.enabled = enabled
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
-    def _wrap(self, text: str, code: str) -> str:
-        if not self.enabled:
+#: Semantic colours as 24-bit RGB.
+THEME_RGB = {
+    "brand":  (0xC0, 0x84, 0xFC),
+    "accent": (0x67, 0xE8, 0xF9),
+    "ok":     (0x4A, 0xDE, 0x80),
+    "warn":   (0xFB, 0xBF, 0x24),
+    "err":    (0xF8, 0x71, 0x71),
+    "muted":  (0x7D, 0x8B, 0xA3),
+    "value":  (0xE2, 0xE8, 0xF0),
+    "border": (0x8B, 0x5C, 0xF6),
+    "key":    (0xF5, 0xD0, 0xFA),
+}
+
+#: The same colours as xterm-256 indexes.
+THEME_256 = {
+    "brand": 141, "accent": 81, "ok": 78, "warn": 221, "err": 210,
+    "muted": 109, "value": 254, "border": 99, "key": 219,
+}
+
+#: 16-colour fallback (SGR parameters).
+THEME_ANSI = {
+    "brand": "1;35", "accent": "1;36", "ok": "1;32", "warn": "1;33",
+    "err": "1;31", "muted": "2", "value": "0", "border": "35", "key": "36",
+}
+
+#: Background of the list selection bar.
+SELECTION_RGB = (0x3B, 0x2F, 0x8F)
+#: Gradient stops used for the wordmark.
+GRADIENT_RGB = [(0xC0, 0x84, 0xFC), (0x8B, 0x5C, 0xF6), (0x67, 0xE8, 0xF9)]
+
+
+def detect_color_depth() -> str:
+    """Best colour depth the current terminal is likely to render."""
+    if os.environ.get("NO_COLOR"):
+        return "ansi"
+    term = os.environ.get("TERM", "").lower()
+    colorterm = os.environ.get("COLORTERM", "").lower()
+    if "truecolor" in colorterm or "24bit" in colorterm:
+        return "truecolor"
+    if os.environ.get("WT_SESSION"):
+        return "truecolor"
+    if os.environ.get("TERM_PROGRAM") in ("iTerm.app", "WezTerm", "vscode", "Hyper"):
+        return "truecolor"
+    if os.name == "nt":
+        # Windows Terminal and current conhost both understand 24-bit colour.
+        return "truecolor"
+    if "truecolor" in term or "24bit" in term:
+        return "truecolor"
+    if "256color" in term:
+        return "x256"
+    return "ansi"
+
+
+class Palette:
+    def __init__(self, enabled: bool, depth: Optional[str] = None):
+        self.enabled = enabled
+        self.depth = depth or detect_color_depth()
+        if not enabled:
+            self.depth = "ansi"
+
+    def sgr(self, text: str, *params: int) -> str:
+        if not self.enabled or not params:
             return text
-        return f"\033[{code}m{text}\033[0m"
+        return "\033[" + ";".join(str(p) for p in params) + "m" + text + "\033[0m"
+
+    def _fg(self, name: str, bold: bool = False) -> list[int]:
+        params: list[int] = [1] if bold else []
+        if self.depth == "truecolor":
+            r, g, b = THEME_RGB[name]
+            params += [38, 2, r, g, b]
+        elif self.depth == "x256":
+            params += [38, 5, THEME_256[name]]
+        else:
+            params += [int(p) for p in THEME_ANSI[name].split(";")]
+        return params
+
+    def color(self, name: str, text: str, bold: bool = False) -> str:
+        return self.sgr(text, *self._fg(name, bold))
+
+    # -- semantic styles ----------------------------------------------------
+    def brand(self, text: str) -> str:
+        return self.color("brand", text, bold=True)
 
     def title(self, text: str) -> str:
-        return self._wrap(text, "1;36")
+        return self.color("accent", text, bold=True)
 
     def accent(self, text: str) -> str:
-        return self._wrap(text, "36")
+        return self.color("accent", text)
 
     def ok(self, text: str) -> str:
-        return self._wrap(text, "32")
+        return self.color("ok", text, bold=True)
 
     def warn(self, text: str) -> str:
-        return self._wrap(text, "33")
+        return self.color("warn", text, bold=True)
 
     def err(self, text: str) -> str:
-        return self._wrap(text, "31")
+        return self.color("err", text, bold=True)
 
     def dim(self, text: str) -> str:
-        return self._wrap(text, "2")
+        return self.sgr(text, 2)
+
+    def muted(self, text: str) -> str:
+        return self.color("muted", text)
+
+    def value(self, text: str) -> str:
+        return self.color("value", text, bold=True)
+
+    def border(self, text: str) -> str:
+        return self.color("border", text)
+
+    def key(self, text: str) -> str:
+        return self.color("key", text, bold=True)
+
+    def bullet(self, name: str) -> str:
+        return self.color(name, "\u25cf")
+
+    def cursor(self, text: str) -> str:
+        """Inverse-video block used as the text caret."""
+        if not self.enabled:
+            return text
+        return self.sgr(text, 7)
+
+    def bar(self, text: str) -> str:
+        """Full-width highlight used for the selected list row."""
+        if not self.enabled:
+            return text
+        if self.depth == "truecolor":
+            r, g, b = SELECTION_RGB
+            return self.sgr(text, 1, 38, 2, 0xE2, 0xE8, 0xF0, 48, 2, r, g, b)
+        if self.depth == "x256":
+            return self.sgr(text, 1, 38, 5, 15, 48, 5, 62)
+        return self.sgr(text, 1, 30, 106)
 
     def selected(self, text: str) -> str:
-        return self._wrap(text, "1;30;106")
+        return self.bar(text)
+
+    def gradient(self, text: str) -> str:
+        if not self.enabled or self.depth != "truecolor":
+            return self.brand(text)
+        points = GRADIENT_RGB
+        span = max(1, len(text) - 1)
+        out = []
+        for index, char in enumerate(text):
+            pos = index / span * (len(points) - 1)
+            low = int(pos)
+            high = min(low + 1, len(points) - 1)
+            frac = pos - low
+            rgb = tuple(
+                round(points[low][k] + (points[high][k] - points[low][k]) * frac)
+                for k in range(3)
+            )
+            out.append(self.sgr(char, 1, 38, 2, *rgb))
+        return "".join(out)
 
 
 def enable_windows_terminal() -> bool:
@@ -1318,6 +1453,101 @@ def fit(text: str, width: int) -> str:
     return "".join(out) + " " * (width - used)
 
 
+def take_cells(text: str, width: int) -> str:
+    """Longest prefix of plain text that fits in `width` terminal cells."""
+    used = 0
+    out = []
+    for char in text:
+        cells = display_width(char)
+        if used + cells > width:
+            break
+        out.append(char)
+        used += cells
+    return "".join(out)
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def visible_width(text: str) -> int:
+    """Cell width of text that may contain ANSI colour escapes."""
+    return display_width(strip_ansi(text))
+
+
+def pad_visible(text: str, width: int) -> str:
+    """Right-pad to `width` cells, ignoring any ANSI escapes already present."""
+    gap = width - visible_width(text)
+    return text + " " * gap if gap > 0 else text
+
+
+def truncate_visible(text: str, width: int) -> str:
+    """Truncate styled text to `width` cells, keeping ANSI escapes intact."""
+    used = 0
+    out = []
+    index = 0
+    while index < len(text):
+        match = ANSI_RE.match(text, index)
+        if match:
+            out.append(match.group(0))
+            index = match.end()
+            continue
+        char = text[index]
+        cells = display_width(char)
+        if used + cells > width:
+            break
+        out.append(char)
+        used += cells
+        index += 1
+    if "\x1b[" in text:
+        out.append("\033[0m")
+    return "".join(out)
+
+
+def wrap_cells(text: str, width: int) -> list[str]:
+    """Wrap plain text to cell width; hard-breaks words longer than a line."""
+    if width <= 0:
+        return [text]
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        if not paragraph:
+            lines.append("")
+            continue
+        current = ""
+        for word in paragraph.split(" "):
+            candidate = word if not current else f"{current} {word}"
+            if display_width(candidate) <= width:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            while display_width(word) > width:
+                piece = take_cells(word, width)
+                lines.append(piece)
+                word = word[len(piece):]
+            current = word
+        lines.append(current)
+    return lines
+
+
+#: Tokens highlighted as keyboard keys in footer hints.
+_HINT_RE = re.compile(
+    r"(\u2191/\u2193|\u2191|\u2193|\u2190|\u2192|Enter|Ctrl\+C|Esc|Home|End|PgUp|PgDn|(?<![A-Za-z])(?:L|Q|J|K)(?![A-Za-z]))"
+)
+
+
+def style_hints(palette: "Palette", text: str) -> str:
+    """Colour the key tokens inside a plain footer hint string."""
+    out = []
+    last = 0
+    for match in _HINT_RE.finditer(text):
+        out.append(text[last:match.start()])
+        out.append(palette.key(match.group(0)))
+        last = match.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
 def read_key() -> str:
     """Read one key without echoing. Returns up/down/enter/esc or the character."""
     if os.name == "nt":
@@ -1326,7 +1556,11 @@ def read_key() -> str:
         char = msvcrt.getwch()
         if char in ("\x00", "\xe0"):
             code = msvcrt.getwch()
-            return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(code, "")
+            return {
+                "H": "up", "P": "down", "K": "left", "M": "right",
+                "G": "home", "O": "end", "I": "pgup", "Q": "pgdn",
+                "S": "delete",
+            }.get(code, "")
         if char in ("\r", "\n"):
             return "enter"
         if char == "\x1b":
@@ -1371,6 +1605,7 @@ class Terminal:
         self.palette = palette
         self.tty = bool(sys.stdin.isatty() and sys.stdout.isatty() and ansi_ok)
         self._fullscreen = False
+        self.lang = "en"
 
     def size(self) -> os.terminal_size:
         return shutil.get_terminal_size((80, 24))
@@ -1399,63 +1634,192 @@ class Terminal:
             sys.stdout.flush()
             self._fullscreen = False
 
+    def content_width(self) -> int:
+        """Usable width for rules and cards, capped for readability."""
+        return max(24, min(76, self.size().columns - 4))
+
+    def _style_text(self, style: str, text: str) -> str:
+        palette = self.palette
+        if not style or style == "blank":
+            return text
+        if style == "dim":
+            return palette.dim(text)
+        if style == "title":
+            return palette.title(text)
+        if style in THEME_RGB:
+            return palette.color(style, text)
+        return text
+
     def header(self, title: str, subtitle: Optional[str] = None) -> None:
         self.clear()
         palette = self.palette
-        width = max(1, min(72, self.size().columns - 3))
+        width = self.content_width()
 
-        print(palette.dim("  " + fit(f"{APP_NAME} / v{APP_VERSION}", width).rstrip()))
-        print(palette.title("  " + fit(title, width).rstrip()))
+        print("  " + palette.gradient(APP_NAME) + "  " +
+              palette.muted(f"v{APP_VERSION}"))
+        print()
+        print("  " + palette.brand("\u25c6") + "  " + palette.title(title))
         if subtitle:
-            print(palette.dim("  " + fit(subtitle, width).rstrip()))
-        print(palette.accent("  " + "─" * width))
+            print("  " + palette.dim("   " + subtitle))
+        print("  " + palette.border("\u2500" * width))
         print()
 
+    def rule(self, label: str = "") -> None:
+        palette = self.palette
+        width = self.content_width()
+        if label:
+            text = " " + label + " "
+            fill = width - visible_width(text) - 2
+            print("  " + palette.border("\u2500\u2500") + palette.muted(text) +
+                  palette.border("\u2500" * max(0, fill)))
+        else:
+            print("  " + palette.border("\u2500" * width))
+
+    def panel(self, title: str = "", rows: Optional[list] = None,
+              footer: Optional[str] = None) -> None:
+        """Draw a rounded card. Rows are plain text or (style, text) tuples."""
+        palette = self.palette
+        inner = self.content_width() - 2
+        edge = palette.border
+
+        if title and visible_width(title) + 4 <= inner:
+            title = title.strip().rstrip(":\uff1a")
+            label = " " + palette.title(title) + " "
+            fill = inner - 1 - visible_width(label)
+            print("  " + edge("\u256d\u2500") + label +
+                  edge("\u2500" * max(0, fill)) + edge("\u256e"))
+        else:
+            print("  " + edge("\u256d" + "\u2500" * inner + "\u256e"))
+
+        for row in rows or []:
+            if isinstance(row, tuple):
+                style, text = row
+                pieces = wrap_cells(text, inner - 4)
+                for index, piece in enumerate(pieces):
+                    prefix = " " if index == 0 else "   "
+                    body = prefix + self._style_text(style, piece)
+                    print("  " + edge("\u2502") + pad_visible(body, inner) +
+                          edge("\u2502"))
+            else:
+                body = " " + row
+                if visible_width(body) > inner:
+                    body = truncate_visible(body, inner)
+                print("  " + edge("\u2502") + pad_visible(body, inner) +
+                      edge("\u2502"))
+
+        if footer:
+            print("  " + edge("\u251c" + "\u2500" * inner + "\u2524"))
+            body = " " + palette.dim(fit(footer, inner - 2))
+            print("  " + edge("\u2502") + pad_visible(body, inner) +
+                  edge("\u2502"))
+
+        print("  " + edge("\u2570" + "\u2500" * inner + "\u256f"))
+
+    def status(self, kind: str, message: str) -> None:
+        print("  " + self.palette.bullet(kind) + " " +
+              self._style_text(kind, message))
+
     def read_line(self, text: str) -> str:
-        prefix = "  " + self.palette.accent("› ") + text.rstrip() + " "
+        """Single-line editor drawn as a bordered field with a custom caret."""
+        palette = self.palette
+        edge = palette.border
+        inner = self.content_width() - 2
+        avail = max(4, inner - 3)
         chars: list[str] = []
         pos = 0
+        view = 0
 
-        def redraw() -> None:
-            sys.stdout.write("\r" + prefix + "".join(chars) + "\033[K")
-            tail_width = display_width("".join(chars[pos:]))
-            if tail_width:
-                sys.stdout.write(f"\033[{tail_width}D")
-            sys.stdout.flush()
+        # The prompt doubles as the card title; drop the trailing colon.
+        label = " ".join(text.split()).rstrip(":\uff1a").strip()
+        label = fit(label, max(8, inner - 4)).rstrip()
+        hint = fit(Translator(self.lang)("input_hint"), inner - 2)
 
-        sys.stdout.write(prefix)
+        if label and visible_width(label) + 4 <= inner:
+            head = " " + palette.title(label) + " "
+            fill = inner - 1 - visible_width(head)
+            sys.stdout.write("  " + edge("\u256d\u2500") + head +
+                             edge("\u2500" * max(0, fill)) + edge("\u256e") +
+                             "\r\n")
+        else:
+            sys.stdout.write("  " + edge("\u256d" + "\u2500" * inner +
+                                         "\u256e") + "\r\n")
+        sys.stdout.write("  " + edge("\u2502") + " " * inner +
+                         edge("\u2502") + "\r\n")
+        sys.stdout.write("  " + edge("\u2570" + "\u2500" * inner +
+                                     "\u256f") + "\r\n")
+        sys.stdout.write("  " + style_hints(palette, hint) + "\r\n")
+        sys.stdout.write("\033[3A\r")
         sys.stdout.flush()
 
-        while True:
-            key = read_key()
-            if key == "enter":
-                sys.stdout.write("\r\n")
-                sys.stdout.flush()
-                return "".join(chars)
-            if key == "esc":
-                sys.stdout.write("\r\n")
-                sys.stdout.flush()
-                raise Cancelled()
-            if key == "left":
-                if pos > 0:
-                    pos -= 1
-                    redraw()
-                continue
-            if key == "right":
-                if pos < len(chars):
-                    pos += 1
-                    redraw()
-                continue
-            if key == "backspace":
-                if pos > 0:
+        def draw(caret: bool) -> None:
+            nonlocal view
+            joined = "".join(chars)
+            if pos < view:
+                view = pos
+            while view < pos:
+                caret_cells = display_width(joined[pos]) if pos < len(joined) else 1
+                if display_width(joined[view:pos]) + caret_cells <= avail:
+                    break
+                view += 1
+            window = take_cells(joined[view:], avail)
+            rel = pos - view
+
+            if palette.enabled:
+                if caret:
+                    if rel < len(window):
+                        value = (window[:rel] + palette.cursor(window[rel]) +
+                                 window[rel + 1:])
+                    else:
+                        value = window + palette.cursor(" ")
+                else:
+                    value = window
+            else:
+                value = window
+
+            pad = avail - visible_width(value)
+            body = " \u203a " + value + " " * max(0, pad)
+            sys.stdout.write("\r\033[2K" + "  " + edge("\u2502") + body +
+                             edge("\u2502"))
+            if caret and not palette.enabled:
+                column = 6 + display_width(window[:rel])
+                sys.stdout.write("\r")
+                if column:
+                    sys.stdout.write(f"\033[{column}C")
+            sys.stdout.flush()
+
+        if palette.enabled:
+            sys.stdout.write("\033[?25l")
+        try:
+            while True:
+                draw(True)
+                key = read_key()
+                if key == "enter":
+                    break
+                if key == "esc":
+                    raise Cancelled()
+                if key == "left":
+                    pos = max(0, pos - 1)
+                elif key == "right":
+                    pos = min(len(chars), pos + 1)
+                elif key == "home":
+                    pos = 0
+                elif key == "end":
+                    pos = len(chars)
+                elif key == "backspace" and pos > 0:
                     pos -= 1
                     chars.pop(pos)
-                    redraw()
-                continue
-            if len(key) == 1 and key >= " " and key != "\x7f":
-                chars.insert(pos, key)
-                pos += 1
-                redraw()
+                elif key == "delete" and pos < len(chars):
+                    chars.pop(pos)
+                elif len(key) == 1 and key >= " " and key != "\x7f":
+                    chars.insert(pos, key)
+                    pos += 1
+        finally:
+            draw(False)
+            sys.stdout.write("\033[3B\r")
+            if palette.enabled:
+                sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
+        return "".join(chars)
 
     def prompt(self, text: str) -> str:
         if not self.tty:
@@ -1474,12 +1838,51 @@ class Terminal:
                 pass
             return
         print()
-        sys.stdout.write(self.palette.dim("  " + t("press_enter")))
+        sys.stdout.write("  " + style_hints(self.palette, t("press_enter")))
         sys.stdout.flush()
         while read_key() not in ("enter", "esc", "q"):
             pass
         sys.stdout.write("\r\n")
         sys.stdout.flush()
+
+
+class Spinner:
+    """Small busy indicator for blocking work such as network calls."""
+
+    _FRAMES = "|/-\\"
+
+    def __init__(self, term: "Terminal", label: str):
+        self.term = term
+        self.label = label
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def __enter__(self) -> "Spinner":
+        if self.term.tty and self.term.palette.enabled:
+            self._thread = threading.Thread(target=self._spin, daemon=True)
+            self._thread.start()
+        else:
+            print("  " + self.term.palette.muted(self.label))
+        return self
+
+    def _spin(self) -> None:
+        index = 0
+        while not self._stop.is_set():
+            frame = self._FRAMES[index % len(self._FRAMES)]
+            sys.stdout.write(
+                "\r  " + self.term.palette.accent(frame) + " " +
+                self.term.palette.muted(self.label) + "\033[K"
+            )
+            sys.stdout.flush()
+            index += 1
+            time.sleep(0.08)
+
+    def __exit__(self, *exc) -> None:
+        if self._thread is not None:
+            self._stop.set()
+            self._thread.join()
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
 
 
 class Menu:
@@ -1488,14 +1891,17 @@ class Menu:
     def __init__(self, term: Terminal):
         self.term = term
         self.palette = term.palette
+        self.icons: list[str] = []
 
     def run(self, items: list[str], title: str, subtitle: str = "",
             footer: str = "", initial: int = 0,
-            extras: Optional[dict[str, str]] = None):
+            extras: Optional[dict[str, str]] = None,
+            icons: Optional[list[str]] = None) -> Optional[object]:
         if not items:
             return None
+        self.icons = icons or []
         if not self.term.tty:
-            return self._plain(items, title, subtitle, extras)
+            return self._plain(items, title, subtitle, extras, footer)
 
         selected = initial
         sys.stdout.write("\033[?25l")
@@ -1507,6 +1913,14 @@ class Menu:
                     selected = (selected - 1) % len(items)
                 elif key in ("down", "j"):
                     selected = (selected + 1) % len(items)
+                elif key == "home":
+                    selected = 0
+                elif key == "end":
+                    selected = len(items) - 1
+                elif key in ("pgup", "pgdn"):
+                    step = max(1, min(len(items), self.term.size().rows - 10))
+                    delta = -step if key == "pgup" else step
+                    selected = (selected + delta) % len(items)
                 elif key == "enter":
                     return selected
                 elif key in ("esc", "q"):
@@ -1525,62 +1939,79 @@ class Menu:
                 subtitle: str, footer: str) -> None:
         palette = self.palette
         cols, rows = self.term.size()
-        labels = [f"{index:02d}  {item}" for index, item in enumerate(items, 1)]
-        number_width = len(str(len(items))) if len(items) > 99 else 2
+        icons = self.icons
+        number_width = min(3, max(2, len(str(len(items)))))
 
         # Leave the last terminal column unused to avoid automatic wrapping.
         available = max(1, cols - 1)
         desired = max(
-            48,
-            display_width(title) + 6,
-            display_width(subtitle) + 6,
-            display_width(footer) + 6,
-            max(display_width(label) for label in labels) + 8,
+            52,
+            display_width(title) + 10,
+            display_width(subtitle) + 10,
+            display_width(footer) + 10,
+            max(display_width(item) for item in items) + 16,
         )
         width = min(desired, available, 78)
-        lines = []
+        lines: list[str] = []
 
-        if width < 24 or rows < 8:
-            # In a tiny terminal, prioritize the current action over decoration.
+        if width < 26 or rows < 9:
+            # Extremely small terminal: keep only the current action.
             if rows >= 2 and title:
                 lines.append(palette.title(fit(title, width)))
-            lines.append(palette.title(fit("› " + labels[selected], width)))
+            lines.append(palette.title(fit("\u25b8 " + items[selected], width)))
         else:
             inner = width - 2
-            edge = palette.accent
+            edge = palette.border
 
-            def divider(left: str, right: str) -> str:
-                return edge(left + "─" * inner + right)
+            # Heading sits on the top border, wordmark in the brand gradient.
+            label = " " + palette.gradient(title) + " "
+            fill = inner - 1 - visible_width(label)
+            if fill >= 0:
+                lines.append(edge("\u256d\u2500") + label +
+                             edge("\u2500" * fill) + edge("\u256e"))
+            else:
+                lines.append(edge("\u256d" + "\u2500" * inner + "\u256e"))
 
-            def row(text: str, style) -> str:
-                return edge("│") + style(fit("  " + text, inner)) + edge("│")
-
-            lines.append(divider("╭", "╮"))
-            if title:
-                lines.append(row(title, palette.title))
             if subtitle and rows >= 10:
-                lines.append(row(subtitle, palette.dim))
-            lines.append(divider("├", "┤"))
+                sub = fit(subtitle, inner - 2)
+                lines.append(edge("\u2502") +
+                             pad_visible("  " + palette.dim(sub), inner) +
+                             edge("\u2502"))
+
+            lines.append(edge("\u251c" + "\u2500" * inner + "\u2524"))
 
             show_footer = bool(footer) and rows >= 11
-            visible = max(1, rows - len(lines) - 1 - (2 if show_footer else 0))
+            reserved = len(lines) + 1 + (2 if show_footer else 0)
+            visible = max(1, rows - reserved)
             start = max(0, min(selected - visible // 2, len(items) - visible))
             end = min(len(items), start + visible)
 
+            prefix_width = 6 + number_width
+            label_width = max(4, inner - prefix_width)
             for index in range(start, end):
                 active = index == selected
-                marker = palette.accent("›") if active else " "
                 number = f"{index + 1:0{number_width}d}"
-                badge = palette.selected(number) if active else palette.dim(number)
-                label = fit(items[index], inner - number_width - 5)
+                label_text = fit(items[index], label_width)
                 if active:
-                    label = palette.title(label)
-                lines.append(edge("│") + f" {marker} {badge}  {label}" + edge("│"))
+                    plain = f" \u25b8 {number}   {label_text}"
+                    lines.append(edge("\u2502") +
+                                 palette.bar(pad_visible(plain, inner)) +
+                                 edge("\u2502"))
+                else:
+                    icon = icons[index] if index < len(icons) else " "
+                    body = (" " + palette.muted(icon) + " " +
+                            palette.muted(number) + "   " +
+                            palette.value(label_text))
+                    lines.append(edge("\u2502") +
+                                 pad_visible(body, inner) + edge("\u2502"))
 
             if show_footer:
-                lines.append(divider("├", "┤"))
-                lines.append(row(footer, palette.dim))
-            lines.append(divider("╰", "╯"))
+                lines.append(edge("\u251c" + "\u2500" * inner + "\u2524"))
+                hint = fit(footer, inner - 2)
+                lines.append(edge("\u2502") +
+                             pad_visible(" " + style_hints(palette, hint), inner) +
+                             edge("\u2502"))
+            lines.append(edge("\u2570" + "\u2500" * inner + "\u256f"))
 
         top = max(0, (rows - len(lines)) // 2)
         left = " " * max(0, (cols - width) // 2)
@@ -1589,13 +2020,17 @@ class Menu:
         sys.stdout.flush()
 
     def _plain(self, items: list[str], title: str, subtitle: str,
-               extras: Optional[dict[str, str]] = None) -> Optional[object]:
+               extras: Optional[dict[str, str]] = None,
+               footer: str = "") -> Optional[object]:
+        palette = self.palette
         print()
-        print(title)
+        print(palette.title(title))
         if subtitle:
-            print(subtitle)
+            print(palette.dim(subtitle))
         for index, item in enumerate(items, 1):
-            print(f"  {index}. {item}")
+            print(f"  {palette.muted(str(index))}. {item}")
+        if footer:
+            print(palette.dim("  " + footer))
         while True:
             try:
                 raw = input("  > ").strip().lower()
@@ -1687,28 +2122,34 @@ def ensure_language(lang: str, palette: Palette) -> str:
 # ---------------------------------------------------------------------------
 
 def action_decrypt(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("m_decrypt"))
     link = term.prompt(t("prompt_link")).strip()
     if not link:
-        print(palette.warn(t("cancelled")))
+        term.status("warn", t("cancelled"))
         term.pause(t)
         return
 
     info = inspect_link(link)
     if info.kind == "plain":
-        print(palette.warn(t("not_encrypted")))
-        print("  " + info.resolved)
+        term.panel("", [
+            ("warn", t("not_encrypted")),
+            ("value", info.resolved),
+        ])
         term.pause(t)
         return
 
-    print(palette.dim(f"  {t('detect_mode')}: {info.mode}"))
-    print()
     try:
-        print(palette.ok("  " + t("result")))
-        print("  " + decrypt_link(link))
+        resolved = decrypt_link(link)
     except HappError as exc:
-        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.status("err", t("error") + " " + str(exc))
+        term.pause(t)
+        return
+
+    term.panel(t("result"), [
+        ("muted", f"{t('detect_mode')}: {info.mode}"),
+        ("blank", ""),
+        ("ok", resolved),
+    ])
     term.pause(t)
 
 
@@ -1785,19 +2226,21 @@ def build_subscription_server(payload: SubscriptionPayload, token: str, port: in
 
 
 def serve_subscription(text: str, t: Translator, term: Terminal) -> None:
-    palette = term.palette
     port = find_free_port()
     if not port:
-        print(palette.err("  " + t("error") + " no free port"))
+        term.status("err", t("error") + " no free port")
         return
     token = secrets.token_hex(4)
     payload = SubscriptionPayload(text)
     server = build_subscription_server(payload, token, port)
     url = f"http://{local_ip()}:{port}/{token}"
     print()
-    print(palette.ok("  " + t("dev_serving")))
-    print("  " + url)
-    print(palette.dim("  " + t("dev_serving_hint")))
+    term.status("ok", t("dev_serving"))
+    term.panel("", [
+        ("accent", url),
+        ("blank", ""),
+        ("dim", t("dev_serving_hint")),
+    ])
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1805,15 +2248,14 @@ def serve_subscription(text: str, t: Translator, term: Terminal) -> None:
     finally:
         server.server_close()
     print()
-    print(palette.dim("  " + t("dev_stopped")))
+    term.status("muted", t("dev_stopped"))
 
 
 def action_devices(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("m_devices"))
     url = term.prompt(t("prompt_url")).strip()
     if not url:
-        print(palette.warn("  " + t("cancelled")))
+        term.status("warn", t("cancelled"))
         term.pause(t)
         return
 
@@ -1821,24 +2263,25 @@ def action_devices(t: Translator, term: Terminal) -> None:
     entered = term.prompt(t("dev_hwid_prompt")).strip()
     hwid = entered or saved
 
-    print(palette.dim("  " + t("dev_hwid_using", hwid=hwid)))
+    term.status("muted", t("dev_hwid_using", hwid=hwid))
     try:
-        text, _ = fetch_subscription(url, hwid=hwid, user_agent="happ")
+        with Spinner(term, t("fetching", url=_subscription_host(url))):
+            text, _ = fetch_subscription(url, hwid=hwid, user_agent="happ")
     except Exception as exc:  # noqa: BLE001
-        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.status("err", t("error") + " " + str(exc))
         term.pause(t)
         return
 
     entries = subscription_entries(text)
     path = Path.cwd() / "subscription.txt"
+    rows = [("ok", t("dev_nodes", count=len(entries)))]
     try:
         path.write_text(text, encoding="utf-8")
-        print(palette.ok("  " + t("dev_saved", path=str(path))))
+        rows.insert(0, ("ok", t("dev_saved", path=str(path))))
     except Exception as exc:  # noqa: BLE001
-        print(palette.err("  " + t("error") + " " + str(exc)))
-    print("  " + t("dev_nodes", count=len(entries)))
-    print()
-    print(palette.dim("  " + t("dev_note")))
+        rows.insert(0, ("err", t("error") + " " + str(exc)))
+    rows += [("blank", ""), ("dim", t("dev_note"))]
+    term.panel("", rows)
     print()
 
     answer = term.prompt(t("dev_serve_ask")).strip().lower()
@@ -1850,6 +2293,7 @@ def action_devices(t: Translator, term: Terminal) -> None:
 def interactive_menu(lang: str, term: Terminal) -> None:
     while True:
         t = Translator(lang)
+        term.lang = lang
         result = Menu(term).run(
             [
                 t("m_decrypt"),
@@ -1858,10 +2302,11 @@ def interactive_menu(lang: str, term: Terminal) -> None:
                 t("m_share"),
                 t("m_security"),
             ],
-            f"{APP_NAME} {APP_VERSION}",
-            t("tagline"),
+            APP_NAME,
+            f"v{APP_VERSION}   \u00b7   {t('tagline')}",
             t("menu_footer"),
             extras={"l": "language"},
+            icons=["\u25c6", "\u25c7", "\u25ab", "\u25ba", "\u25a0"],
         )
         if result is None:
             term.leave()
@@ -1870,7 +2315,7 @@ def interactive_menu(lang: str, term: Terminal) -> None:
         if result == "language":
             chosen = choose_language(term)
             if chosen:
-                lang = ensure_language(chosen, palette)
+                lang = ensure_language(chosen, term.palette)
             continue
         try:
             if result == 0:
@@ -2061,26 +2506,24 @@ def render_qr(text: str) -> bool:
 
 
 def show_share(url: str, t: Translator, term: Terminal) -> None:
-    palette = term.palette
-    print("  " + url)
+    term.panel("", [("accent", url)])
     print()
     if not render_qr(url):
-        print(palette.dim("  " + t("share_qr_missing")))
+        term.status("muted", t("share_qr_missing"))
     print()
-    print(palette.accent("  " + t("share_links")))
-    for label, link in deep_links(url):
-        print(f"  {label:<8} {link}")
+    rows = [("value", f"{label:<8}  {link}") for label, link in deep_links(url)]
+    term.panel(t("share_links"), rows)
 
 
 def serve_merged(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     cache = load_cache()
     if not cache.get("merged"):
-        print(palette.dim("  " + t("serve_empty")))
-        refresh_subscriptions()
+        term.status("muted", t("serve_empty"))
+        with Spinner(term, t("refresh_working")):
+            refresh_subscriptions()
         cache = load_cache()
     if not cache.get("merged"):
-        print(palette.err("  " + t("sub_none")))
+        term.status("warn", t("sub_none"))
         term.pause(t)
         return
 
@@ -2093,7 +2536,7 @@ def serve_merged(t: Translator, term: Terminal) -> None:
 
     port = find_free_port()
     if not port:
-        print(palette.err("  " + t("error") + " no free port"))
+        term.status("err", t("error") + " no free port")
         term.pause(t)
         return
     token = secrets.token_hex(4)
@@ -2119,9 +2562,9 @@ def serve_merged(t: Translator, term: Terminal) -> None:
     threading.Thread(target=refresher, daemon=True).start()
 
     print()
-    print(palette.ok("  " + t("dev_serving")))
+    term.status("ok", t("dev_serving"))
     show_share(url, t, term)
-    print(palette.dim("  " + t("dev_serving_hint")))
+    term.status("muted", t("dev_serving_hint"))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -2130,7 +2573,7 @@ def serve_merged(t: Translator, term: Terminal) -> None:
         stop.set()
         server.server_close()
     print()
-    print(palette.dim("  " + t("dev_stopped")))
+    term.status("muted", t("dev_stopped"))
 
 
 def _subscription_host(url: str) -> str:
@@ -2141,61 +2584,63 @@ def _subscription_host(url: str) -> str:
 
 
 def _add_subscription(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("s_add"))
     name = term.prompt(t("sub_name")).strip()
     url = term.prompt(t("prompt_url")).strip()
     if not url:
-        print(palette.warn("  " + t("cancelled")))
+        term.status("warn", t("cancelled"))
         term.pause(t)
         return
     hwid = term.prompt(t("dev_hwid_prompt")).strip() or get_or_create_hwid()
     if not name:
         name = _subscription_host(url)
     try:
-        entries, _ = fetch_entries(url, hwid)
+        with Spinner(term, t("fetching", url=_subscription_host(url))):
+            entries, _ = fetch_entries(url, hwid)
     except Exception as exc:  # noqa: BLE001
-        print(palette.err("  " + t("sub_bad_url", err=str(exc))))
+        term.status("err", t("sub_bad_url", err=str(exc)))
         term.pause(t)
         return
     subscriptions = load_subscriptions()
     subscriptions.append({"name": name, "url": url, "hwid": hwid})
     save_subscriptions(subscriptions)
-    print(palette.ok("  " + t("sub_added", name=name, count=len(entries))))
+    term.status("ok", t("sub_added", name=name, count=len(entries)))
     term.pause(t)
 
 
 def _remove_subscription(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("s_remove"))
     subscriptions = load_subscriptions()
     if not subscriptions:
-        print(palette.warn("  " + t("sub_none")))
+        term.status("warn", t("sub_none"))
         term.pause(t)
         return
-    for index, subscription in enumerate(subscriptions, 1):
-        print(f"  {index}. {subscription.get('name')} — {_subscription_host(subscription['url'])}")
+    rows = [
+        ("value", f"{index:>2}. {sub.get('name')}  \u2014  "
+                  f"{_subscription_host(sub['url'])}")
+        for index, sub in enumerate(subscriptions, 1)
+    ]
+    term.panel("", rows)
     raw = term.prompt(t("sub_index")).strip()
     if not raw:
-        print(palette.warn("  " + t("cancelled")))
+        term.status("warn", t("cancelled"))
         term.pause(t)
         return
     if not raw.isdigit() or not 1 <= int(raw) <= len(subscriptions):
-        print(palette.warn("  " + t("sub_bad_index")))
+        term.status("warn", t("sub_bad_index"))
         term.pause(t)
         return
     removed = subscriptions.pop(int(raw) - 1)
     save_subscriptions(subscriptions)
-    print(palette.ok("  " + t("sub_removed", name=removed.get("name", ""))))
+    term.status("ok", t("sub_removed", name=removed.get("name", "")))
     term.pause(t)
 
 
 def _list_subscriptions(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("s_list"))
     subscriptions = load_subscriptions()
     if not subscriptions:
-        print(palette.warn("  " + t("sub_none")))
+        term.status("warn", t("sub_none"))
         term.pause(t)
         return
     cache = load_cache()
@@ -2203,46 +2648,53 @@ def _list_subscriptions(t: Translator, term: Terminal) -> None:
         item.get("name"): item for item in cache.get("status", [])
         if isinstance(item, dict)
     }
+    rows = []
     for index, subscription in enumerate(subscriptions, 1):
         name = subscription.get("name", "")
         host = _subscription_host(subscription["url"])
         count = status.get(name, {}).get("count", 0)
         error = status.get(name, {}).get("error")
         if error:
-            print(palette.err(f"  {index}. {name} — {host} — {error}"))
+            rows.append(("err", f"{index:>2}. {name}  \u2014  {host}  "
+                                f"\u2014  {error}"))
         else:
-            print(f"  {index}. {name} — {host} — {t('sub_cached', count=count)}")
+            rows.append(("value", f"{index:>2}. {name}  \u2014  {host}  "
+                                  f"\u2014  {t('sub_cached', count=count)}"))
+    term.panel("", rows)
     term.pause(t)
 
 
 def _refresh_subscriptions(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("s_refresh"))
     if not load_subscriptions():
-        print(palette.warn("  " + t("sub_none")))
+        term.status("warn", t("sub_none"))
         term.pause(t)
         return
-    print(palette.dim("  " + t("refresh_working")))
-    result = refresh_subscriptions()
-    print()
+    with Spinner(term, t("refresh_working")):
+        result = refresh_subscriptions()
+    rows = []
     for item in result["status"]:
         if item["error"]:
-            print(palette.err("  " + t("refresh_provider_err", name=item["name"], err=item["error"])))
+            rows.append(("err", t("refresh_provider_err", name=item["name"],
+                                  err=item["error"])))
         else:
-            print("  " + t("refresh_provider", name=item["name"], count=item["count"]))
-    print()
+            rows.append(("value", t("refresh_provider", name=item["name"],
+                                    count=item["count"])))
+    rows.append(("blank", ""))
     if result["count"] == 0:
-        print(palette.warn("  " + t("sub_none")))
+        rows.append(("warn", t("sub_none")))
     else:
-        print(palette.ok("  " + t("refresh_total", count=result["count"])))
+        rows.append(("ok", t("refresh_total", count=result["count"])))
     if result["first"]:
-        print(palette.dim("  " + t("refresh_first")))
+        rows.append(("dim", t("refresh_first")))
     else:
-        print("  " + t("refresh_diff", added=len(result["added"]), removed=len(result["removed"])))
+        rows.append(("value", t("refresh_diff", added=len(result["added"]),
+                                removed=len(result["removed"]))))
         for label in result["added"][:10]:
-            print(palette.ok("  + " + label))
+            rows.append(("ok", "+ " + label))
         for label in result["removed"][:10]:
-            print(palette.warn("  - " + label))
+            rows.append(("warn", "- " + label))
+    term.panel("", rows)
     term.pause(t)
 
 
@@ -2271,7 +2723,6 @@ def action_subscriptions(t: Translator, term: Terminal) -> None:
 
 
 def action_share(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("m_share"))
     last = load_config().get("last_serve", "")
     hint = f" [{last}]" if last else ""
@@ -2279,7 +2730,7 @@ def action_share(t: Translator, term: Terminal) -> None:
     if not url:
         url = last
     if not url:
-        print(palette.warn("  " + t("share_none")))
+        term.status("warn", t("share_none"))
         term.pause(t)
         return
     show_share(url, t, term)
@@ -2363,34 +2814,36 @@ def entries_for(source: str) -> tuple[list[str], Optional[str]]:
 
 
 def action_security(t: Translator, term: Terminal) -> None:
-    palette = term.palette
     term.header(t("m_security"))
     source = term.prompt(t("lint_prompt")).strip()
     if not source:
-        print(palette.warn("  " + t("cancelled")))
+        term.status("warn", t("cancelled"))
         term.pause(t)
         return
     try:
         entries, url = entries_for(source)
     except Exception as exc:  # noqa: BLE001
-        print(palette.err("  " + t("error") + " " + str(exc)))
+        term.status("err", t("error") + " " + str(exc))
         term.pause(t)
         return
 
-    rows = [(index, host_of(entry), lint_entry(entry)) for index, entry in enumerate(entries, 1)]
+    rows = [(index, host_of(entry), lint_entry(entry))
+            for index, entry in enumerate(entries, 1)]
     flagged = [row for row in rows if row[2]]
     http_source = bool(url and url.lower().startswith("http://"))
 
-    print("  " + t("lint_summary", count=len(entries), issues=len(flagged)))
-    print()
+    card = [("value", t("lint_summary", count=len(entries),
+                        issues=len(flagged))), ("blank", "")]
     for index, host, issues in rows:
         if issues:
-            print(palette.warn(f"  {index:>3}  {host:<34} {', '.join(issues)}"))
+            card.append(("warn", f"{index:>3}   {host}  \u2014  "
+                                 f"{', '.join(issues)}"))
     if http_source:
-        print()
-        print(palette.warn("  " + t("lint_http")))
+        card.append(("blank", ""))
+        card.append(("warn", t("lint_http")))
     if not flagged and not http_source:
-        print(palette.ok("  " + t("lint_none")))
+        card.append(("ok", t("lint_none")))
+    term.panel("", card)
     term.pause(t)
 
 
@@ -2461,7 +2914,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ansi_ok = enable_windows_terminal()
 
     args = build_parser().parse_args(argv)
-    use_color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
+    use_color = (sys.stdout.isatty() and ansi_ok and not args.no_color
+                 and not os.environ.get("NO_COLOR"))
     palette = Palette(use_color)
     term = Terminal(palette, ansi_ok)
 
@@ -2470,30 +2924,43 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(palette.err(Translator(lang)("missing_crypto")))
         return 2
 
-    lang = args.lang or load_saved_language()
-
-    if args.self_test:
-        return 0 if run_self_test() else 1
-
-    if args.link or args.file:
-        return run_batch(args, lang or "en", palette)
-
-    if lang is None:
-        lang = choose_language(term) or "en"
-
-    lang = ensure_language(lang, palette)
-
-    if term.tty:
-        term.enter()
+    lang: Optional[str] = None
+    interrupted = False
     try:
+        lang = args.lang or load_saved_language()
+
+        if args.self_test:
+            return 0 if run_self_test() else 1
+
+        if args.link or args.file:
+            return run_batch(args, lang or "en", palette)
+
+        # Enter the alternate screen buffer before the first full-screen
+        # prompt so earlier frames never pile up in the scrollback.
+        if term.tty:
+            term.enter()
+
+        if lang is None:
+            lang = choose_language(term) or "en"
+
+        lang = ensure_language(lang, palette)
+        term.lang = lang
+
         interactive_menu(lang, term)
+        return 0
     except KeyboardInterrupt:
-        term.leave()
-        print("  " + Translator(lang)("bye"))
+        interrupted = True
+        return 130
     finally:
         term.leave()
-    return 0
+        if interrupted:
+            print()
+            print("  " + Translator(lang or "en")("bye"))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print()
+        raise SystemExit(130)
