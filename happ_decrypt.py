@@ -195,7 +195,7 @@ AES_GCM_KEYS = {
 }
 
 APP_NAME = "HappDecrypt"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 AES_GCM_IV = b"kkkkkkkkkkkk"
 
 HAPP_PREFIXES = (
@@ -784,7 +784,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Choose interface language",
         "tagline": "Happ / v2RayTun subscription decryptor",
         "menu_title": "Main menu",
-        "menu_footer": "Up/Down move  ·  Enter select  ·  1-8 jump  ·  Q quit",
+        "menu_footer": "Enter — decrypt   ·   L — language   ·   Q — quit",
         "m_decrypt": "Decrypt a link",
         "m_exit": "Exit",
         "m_file": "Decrypt links from a file",
@@ -850,7 +850,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "Выберите язык интерфейса",
         "tagline": "Дешифратор подписок Happ / v2RayTun",
         "menu_title": "Главное меню",
-        "menu_footer": "↑/↓ выбор  ·  Enter подтвердить  ·  1-8 переход  ·  Q выход",
+        "menu_footer": "Enter — расшифровать   ·   L — язык   ·   Q — выход",
         "m_decrypt": "Расшифровать ссылку",
         "m_exit": "Выход",
         "m_file": "Расшифровать ссылки из файла",
@@ -916,7 +916,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "choose_lang": "选择界面语言",
         "tagline": "Happ / v2RayTun 订阅解密器",
         "menu_title": "主菜单",
-        "menu_footer": "↑/↓ 移动  ·  Enter 选择  ·  1-8 跳转  ·  Q 退出",
+        "menu_footer": "Enter 解密   ·   L 语言   ·   Q 退出",
         "m_decrypt": "解密一条链接",
         "m_exit": "退出",
         "m_file": "从文件解密多条链接",
@@ -1219,11 +1219,12 @@ class Menu:
         self.palette = term.palette
 
     def run(self, items: list[str], title: str, subtitle: str = "",
-            footer: str = "", initial: int = 0) -> Optional[int]:
+            footer: str = "", initial: int = 0,
+            extras: Optional[dict[str, str]] = None):
         if not items:
             return None
         if not self.term.tty:
-            return self._plain(items, title, subtitle)
+            return self._plain(items, title, subtitle, extras)
 
         selected = initial
         sys.stdout.write("\033[?25l")
@@ -1239,6 +1240,8 @@ class Menu:
                     return selected
                 elif key in ("esc", "q"):
                     return None
+                elif extras and key in extras:
+                    return extras[key]
                 elif key and key.isdigit():
                     number = int(key)
                     if 1 <= number <= len(items):
@@ -1284,7 +1287,8 @@ class Menu:
         sys.stdout.write("".join(buffer))
         sys.stdout.flush()
 
-    def _plain(self, items: list[str], title: str, subtitle: str) -> Optional[int]:
+    def _plain(self, items: list[str], title: str, subtitle: str,
+               extras: Optional[dict[str, str]] = None) -> Optional[object]:
         print()
         print(title)
         if subtitle:
@@ -1298,6 +1302,8 @@ class Menu:
                 return None
             if raw in ("q", "quit"):
                 return None
+            if extras and raw in extras:
+                return extras[raw]
             if raw.isdigit() and 1 <= int(raw) <= len(items):
                 return int(raw) - 1
             print("  ?")
@@ -1365,140 +1371,26 @@ def action_decrypt(t: Translator, term: Terminal) -> None:
     term.pause(t)
 
 
-def action_file(t: Translator, term: Terminal) -> None:
-    palette = term.palette
-    term.header(t("m_file"))
-    raw = input(t("prompt_file")).strip().strip('"')
-    path = Path(raw)
-    if not path.exists():
-        print(palette.err("  " + t("file_not_found", path=raw)))
-        term.pause(t)
-        return
-
-    links = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            links.append(line)
-    if not links:
-        print(palette.warn("  " + t("no_links")))
-        term.pause(t)
-        return
-
-    ok = fail = 0
-    for index, link in enumerate(links, 1):
-        try:
-            plain = decrypt_link(link)
-            ok += 1
-            print(f"  [{index}/{len(links)}] {plain}")
-        except Exception as exc:  # noqa: BLE001
-            fail += 1
-            print(palette.err(f"  [{index}/{len(links)}] {exc}"))
-    print()
-    print(palette.accent("  " + t("decrypted_count", ok=ok, fail=fail)))
-    term.pause(t)
-
-
-def action_fetch(t: Translator, term: Terminal) -> None:
-    palette = term.palette
-    term.header(t("m_fetch"))
-    url = input(t("prompt_url")).strip()
-    if not url:
-        print(palette.warn(t("cancelled")))
-        term.pause(t)
-        return
-    hwid = input(t("prompt_hwid")).strip() or None
-    ua = input(t("prompt_ua")).strip() or "happ"
-    print(palette.dim("  " + t("fetching", url=url)))
-    try:
-        text, encrypted = fetch_subscription(url, hwid=hwid, user_agent=ua)
-    except Exception as exc:  # noqa: BLE001
-        print(palette.err("  " + t("error") + " " + str(exc)))
-        term.pause(t)
-        return
-    print()
-    print(palette.ok("  " + (t("fetch_ok") if encrypted else t("plain_body"))))
-    print(text)
-    term.pause(t)
-
-
-def action_inspect(t: Translator, term: Terminal) -> None:
-    palette = term.palette
-    term.header(t("m_inspect"))
-    link = input(t("prompt_link")).strip()
-    if not link:
-        print(palette.warn(t("cancelled")))
-        term.pause(t)
-        return
-    info = inspect_link(link)
-    print(f"  {t('detect_kind'):<14} {info.kind}")
-    print(f"  {t('detect_mode'):<14} {info.mode or '-'}")
-    print(f"  {t('detect_len'):<14} {info.payload_length}")
-    if info.marker:
-        print(f"  {t('detect_marker'):<14} {info.marker}")
-    if info.resolved != info.input:
-        print(f"  {'resolved':<14} {info.resolved}")
-    term.pause(t)
-
-
-def action_selftest(t: Translator, term: Terminal) -> None:
-    palette = term.palette
-    term.header(t("m_selftest"), t("selftest_title"))
-    ok = run_self_test()
-    print()
-    if ok:
-        print(palette.ok("  " + t("selftest_pass")))
-    else:
-        print(palette.err("  " + t("selftest_fail")))
-    term.pause(t)
-
-
-def show_help(t: Translator, term: Terminal) -> None:
-    term.header(t("m_help"))
-    print(term.palette.accent(t("help")))
-    term.pause(t)
-
-
 def interactive_menu(lang: str, term: Terminal) -> None:
     while True:
         t = Translator(lang)
-        items = [
-            t("m_decrypt"),
-            t("m_exit"),
-            t("m_file"),
-            t("m_fetch"),
-            t("m_inspect"),
-            t("m_selftest"),
-            t("m_lang"),
-            t("m_help"),
-        ]
-        index = Menu(term).run(
-            items,
+        result = Menu(term).run(
+            [t("m_decrypt")],
             f"{APP_NAME} {APP_VERSION}",
             t("tagline"),
             t("menu_footer"),
+            extras={"l": "language"},
         )
-
-        if index is None or index == 1:
+        if result is None:
             term.clear()
             print("  " + t("bye"))
             return
-        if index == 0:
-            action_decrypt(t, term)
-        elif index == 2:
-            action_file(t, term)
-        elif index == 3:
-            action_fetch(t, term)
-        elif index == 4:
-            action_inspect(t, term)
-        elif index == 5:
-            action_selftest(t, term)
-        elif index == 6:
+        if result == "language":
             chosen = choose_language(term)
             if chosen:
                 lang = chosen
-        elif index == 7:
-            show_help(t, term)
+            continue
+        action_decrypt(t, term)
 
 
 # ---------------------------------------------------------------------------

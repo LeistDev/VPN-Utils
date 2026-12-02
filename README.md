@@ -73,21 +73,18 @@ python happ_decrypt.py --self-test
 
 ### Menu
 
-The menu is a full-screen console UI: it clears the screen, centres a bordered
-window, and supports **arrow keys + Enter**, direct number keys (`1`–`8`) and
-`Q` to quit. It never appends itself below previous output, so nothing has to be
-scrolled.
+Press `happ-decrypt.cmd` (or `python happ_decrypt.py`) and you get a full-screen
+window with a single item: press **Enter**, paste your `happ://…` or
+`v2raytun://…` link, and the decrypted URL appears immediately.
 
-| # | Action |
-|---|--------|
-| 1 | Decrypt a link |
-| 2 | Exit |
-| 3 | Decrypt links from a file |
-| 4 | Fetch an encrypted subscription over HTTP |
-| 5 | Inspect a link without decrypting |
-| 6 | Run self-test |
-| 7 | Change language |
-| 8 | Help and supported formats |
+| Key | Action |
+|-----|--------|
+| Enter / 1 | Paste an encrypted link and decrypt it |
+| L | Change language |
+| Q | Quit |
+
+It clears the screen and centres a bordered window, so it never appears below
+previous output.
 
 The chosen language is remembered in `~/.happ_decrypt.json`; `--lang en|ru|zh`
 overrides it for one run.
@@ -113,7 +110,7 @@ python "%CD%\happ_decrypt.py"
    decryptor is mainly for.
 2. **Response body encryption** — the URL is normal, but it carries `?key=keyNN`
    and the server returns an AES-128-GCM body with the tag in the
-   `Encrypt-Tag` header (fixed IV `kkkkkkkkkkkk`). Use menu item 4 or `--fetch`.
+   `Encrypt-Tag` header (fixed IV `kkkkkkkkkkkk`). Use `--fetch` for that.
 
 ### Supported formats
 
@@ -236,19 +233,15 @@ python happ_decrypt.py --self-test
 
 ### Меню
 
-Меню полноэкранное: очищает консоль, рисует рамку по центру, управляется
-**стрелками + Enter**, цифрами `1`–`8` и `Q` для выхода.
+Запусти `happ-decrypt.cmd` (или `python happ_decrypt.py`) — откроется
+полноэкранное окно с одним пунктом: нажми **Enter**, вставь ссылку
+`happ://...` или `v2raytun://...`, и расшифрованный URL появится сразу.
 
-| # | Действие |
-|---|----------|
-| 1 | Расшифровать ссылку |
-| 2 | Выход |
-| 3 | Расшифровать ссылки из файла |
-| 4 | Скачать зашифрованную подписку по HTTP |
-| 5 | Показать информацию о ссылке (без расшифровки) |
-| 6 | Запустить самопроверку |
-| 7 | Сменить язык |
-| 8 | Справка и форматы |
+| Клавиша | Действие |
+|---------|----------|
+| Enter / 1 | Вставить зашифрованную ссылку и расшифровать её |
+| L | Сменить язык |
+| Q | Выход |
 
 Выбранный язык сохраняется в `~/.happ_decrypt.json`; флаг `--lang en|ru|zh`
 переопределяет его на один запуск.
@@ -258,7 +251,7 @@ python happ_decrypt.py --self-test
 1. **Deep-link** — вся ссылка упакована в `happ://crypt...` (пять поколений,
    включая `crypt5` с RSA-4096 + ChaCha20-Poly1305).
 2. **Тело подписки** — обычный URL с `?key=keyNN`, сервер отдаёт AES-128-GCM
-   тело и тег в заголовке `Encrypt-Tag`. Это пункт меню 4 или `--fetch`.
+   тело и тег в заголовке `Encrypt-Tag`. Для этого используй `--fetch`.
 
 ### Поддерживаемые форматы
 
@@ -333,19 +326,15 @@ python happ_decrypt.py --self-test
 
 ### 菜单
 
-菜单是全屏界面：清屏、居中显示带边框的窗口，支持**方向键 + Enter**、
-数字 `1`–`8` 和 `Q` 退出。
+运行 `happ-decrypt.cmd`(或 `python happ_decrypt.py`),会打开一个只有一个选项的
+全屏窗口:按 **Enter**,粘贴 `happ://...` 或 `v2raytun://...` 链接,解密后的 URL
+立即显示。
 
-| # | 功能 |
-|---|------|
-| 1 | 解密一条链接 |
-| 2 | 退出 |
-| 3 | 从文件解密多条链接 |
-| 4 | 通过 HTTP 获取加密订阅 |
-| 5 | 查看链接信息（不解密） |
-| 6 | 运行自检 |
-| 7 | 切换语言 |
-| 8 | 帮助和支持的格式 |
+| 按键 | 功能 |
+|------|------|
+| Enter / 1 | 粘贴加密链接并解密 |
+| L | 切换语言 |
+| Q | 退出 |
 
 语言选择保存在 `~/.happ_decrypt.json`，`--lang en|ru|zh` 可临时覆盖。
 
@@ -354,7 +343,7 @@ python happ_decrypt.py --self-test
 1. **深链接**：整条订阅 URL 封装在 `happ://crypt...` 中（共五代，`crypt5`
    使用 RSA-4096 + ChaCha20-Poly1305，包含 salted 与 legacy 两种布局）。
 2. **响应体**：普通 URL 带 `?key=keyNN`，服务器返回 AES-128-GCM 响应体，
-   认证标签放在 `Encrypt-Tag` 头中。使用菜单第 4 项或 `--fetch`。
+   认证标签放在 `Encrypt-Tag` 头中。使用 `--fetch` 获取。
 
 ### 支持格式
 
