@@ -1370,6 +1370,7 @@ class Terminal:
     def __init__(self, palette: Palette, ansi_ok: bool = True):
         self.palette = palette
         self.tty = bool(sys.stdin.isatty() and sys.stdout.isatty() and ansi_ok)
+        self._fullscreen = False
 
     def size(self) -> os.terminal_size:
         return shutil.get_terminal_size((80, 24))
@@ -1380,6 +1381,23 @@ class Terminal:
         else:
             sys.stdout.write("\n")
         sys.stdout.flush()
+
+    def enter(self) -> None:
+        """Use the alternate screen buffer so wheel scrolling cannot leave the UI."""
+        if self.tty and not self._fullscreen:
+            # Alternate screen (no scrollback), no mouse reporting, no
+            # wheel-to-arrow translation, hidden cursor, clear screen.
+            sys.stdout.write(
+                "\033[?1049h\033[?1000l\033[?1006l\033[?1007l\033[?25l\033[H\033[2J"
+            )
+            sys.stdout.flush()
+            self._fullscreen = True
+
+    def leave(self) -> None:
+        if self._fullscreen:
+            sys.stdout.write("\033[?25h\033[?1049l")
+            sys.stdout.flush()
+            self._fullscreen = False
 
     def header(self, title: str, subtitle: Optional[str] = None) -> None:
         self.clear()
@@ -1846,7 +1864,7 @@ def interactive_menu(lang: str, term: Terminal) -> None:
             extras={"l": "language"},
         )
         if result is None:
-            term.clear()
+            term.leave()
             print("  " + t("bye"))
             return
         if result == "language":
@@ -2465,11 +2483,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     lang = ensure_language(lang, palette)
 
+    if term.tty:
+        term.enter()
     try:
         interactive_menu(lang, term)
     except KeyboardInterrupt:
-        term.clear()
+        term.leave()
         print("  " + Translator(lang)("bye"))
+    finally:
+        term.leave()
     return 0
 
 
