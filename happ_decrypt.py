@@ -1376,9 +1376,20 @@ class Terminal:
         print()
 
     def read_line(self, text: str) -> str:
-        sys.stdout.write("  " + self.palette.accent("› ") + text.rstrip() + " ")
-        sys.stdout.flush()
+        prefix = "  " + self.palette.accent("› ") + text.rstrip() + " "
         chars: list[str] = []
+        pos = 0
+
+        def redraw() -> None:
+            sys.stdout.write("\r" + prefix + "".join(chars) + "\033[K")
+            tail_width = display_width("".join(chars[pos:]))
+            if tail_width:
+                sys.stdout.write(f"\033[{tail_width}D")
+            sys.stdout.flush()
+
+        sys.stdout.write(prefix)
+        sys.stdout.flush()
+
         while True:
             key = read_key()
             if key == "enter":
@@ -1389,16 +1400,26 @@ class Terminal:
                 sys.stdout.write("\r\n")
                 sys.stdout.flush()
                 raise Cancelled()
+            if key == "left":
+                if pos > 0:
+                    pos -= 1
+                    redraw()
+                continue
+            if key == "right":
+                if pos < len(chars):
+                    pos += 1
+                    redraw()
+                continue
             if key == "backspace":
-                if chars:
-                    removed = chars.pop()
-                    sys.stdout.write("\b \b" * display_width(removed))
-                    sys.stdout.flush()
+                if pos > 0:
+                    pos -= 1
+                    chars.pop(pos)
+                    redraw()
                 continue
             if len(key) == 1 and key >= " " and key != "\x7f":
-                chars.append(key)
-                sys.stdout.write(key)
-                sys.stdout.flush()
+                chars.insert(pos, key)
+                pos += 1
+                redraw()
 
     def prompt(self, text: str) -> str:
         if not self.tty:
