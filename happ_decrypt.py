@@ -201,7 +201,7 @@ AES_GCM_KEYS = {
 }
 
 APP_NAME = "HappDecrypt"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 AES_GCM_IV = b"kkkkkkkkkkkk"
 
 HAPP_PREFIXES = (
